@@ -10,7 +10,7 @@
     <AssemblyName>clipbridge</AssemblyName>
     <RootNamespace>ClipBridge</RootNamespace>
     <!-- 应用版本号：三段式 x.y.z。与 scripts/publish-package.bat 的 APP_VERSION 保持一致 -->
-    <Version>0.0.2</Version>
+    <Version>0.0.3</Version>
     <!-- InformationalVersion 不带 SourceLink 的 +commit 后缀，保证界面展示恒为三段 -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- 应用图标：exe 文件图标与 WinForms 窗口标题栏图标共用 -->

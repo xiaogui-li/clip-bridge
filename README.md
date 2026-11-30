@@ -39,7 +39,7 @@
 
 目标平台：**Windows x64**。exe 自包含 .NET 运行时；界面依赖系统 WebView2 Runtime（Win11 / 新版 Edge 通常已内置）。
 
-版本号采用三段式 `x.y.z`（当前 `0.0.2`），以 `src/ClipBridge/ClipBridge.csproj` 的 `Version` 为唯一来源；`/api/status` 的 `appVersion` 与设置页「当前版本」均读取程序集版本，exe/msi 安装包文件名同步带上版本号。
+版本号采用三段式 `x.y.z`（当前 `0.0.3`），以 `src/ClipBridge/ClipBridge.csproj` 的 `Version` 为唯一来源；`/api/status` 的 `appVersion` 与设置页「当前版本」均读取程序集版本，exe/msi 安装包文件名同步带上版本号。
 
 更新默认检查 [Gitee Releases](https://gitee.com/li-zeye/clip-bridge/releases)：Release 标签需含三段版本号，说明正文按 Markdown 渲染，附件使用 `clipbridge-win-x64-<版本>.exe` 或 `.msi`。可用 `CLIPBRIDGE_UPDATE_URL` 指向兼容的 JSON 接口，`CLIPBRIDGE_UPDATE_SKIP_INSTALL=1` 仅用于验证下载流程。
 
