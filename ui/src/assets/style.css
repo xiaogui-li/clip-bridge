@@ -1,0 +1,54 @@
+:root {
+  --color-primary: #16A34A;
+  --color-secondary: #22C55E;
+  --color-accent: #DC2626;
+  --color-background: #0F172A;
+  --color-foreground: #F8FAFC;
+  --color-card: #111827;
+  --color-muted: #1E293B;
+  --color-muted-foreground: #CBD5E1;
+  --color-border: #334155;
+  --amber: #F59E0B;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --font-head: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+  --font-body: 'IBM Plex Sans', -apple-system, 'Segoe UI', sans-serif;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.5;
+  min-height: 100vh;
+}
+button, select { font-family: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: var(--space-xl) var(--space-lg); }
+.page { max-width: 1120px; margin: 0 auto; }
+h1 { font-family: var(--font-head); font-size: 22px; font-weight: 500; letter-spacing: .5px; }
+h2 { font-family: var(--font-head); font-size: 14px; font-weight: 500; color: var(--color-muted-foreground); letter-spacing: 1px; text-transform: uppercase; margin-bottom: var(--space-md); }
+.sub { color: var(--color-muted-foreground); font-size: 13px; margin-top: 2px; }
+.muted { color: var(--color-muted-foreground); font-size: 12px; }
+.card { background: var(--color-card); border: 1px solid var(--color-border); border-radius: 12px; padding: var(--space-lg); margin-bottom: var(--space-lg); }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+.dot.on { background: var(--color-secondary); box-shadow: 0 0 8px #22C55E80; }
+.dot.off { background: var(--color-accent); }
+@media (max-width: 640px) { .wrap { padding: var(--space-lg) var(--space-md); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+[v-cloak] { display: none; }
+
+/* 深色主题滚动条：WebView2(Chromium) 默认浅色滚动条与面板不搭，全局覆盖 */
+html { scrollbar-color: #334155 #0F172A; scrollbar-width: thin; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: #0F172A; }
+::-webkit-scrollbar-thumb {
+  background: #334155; border: 2px solid #0F172A; border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover { background: #475569; }
+::-webkit-scrollbar-corner { background: #0F172A; }
