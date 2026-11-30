@@ -95,7 +95,8 @@ public static class Program
                 using LocalScreenshotService screenshot = new(settings);
                 screenshot.Start();
                 // 每次界面进程启动即异步检查更新；结果缓存在服务中，页面启动后读取并按需弹窗。
-                UpdateService updateService = new(() => UiRole.ExitApplication());
+                // 互联升级回连对端接收端时使用本端发送端密钥（两端默认密钥一致）。
+                UpdateService updateService = new(() => UiRole.ExitApplication(), () => settings.SenderKey);
                 _ = updateService.CheckAsync();
 
                 // 收发启停状态持久化：HTTP 与托盘两条启停路径都经包装委托落盘，下次启动自动恢复。

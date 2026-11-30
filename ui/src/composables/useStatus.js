@@ -20,13 +20,15 @@ export function useStatus() {
   const installerFileName = ref('')
   const updateMessage = ref('')
   // 更新检查与下载状态：设置页、启动弹窗和全局后台进度共用同一份状态。
+  // origin: gitee=外网更新源，peer=互联设备升级；peerName/peerVersion 标识互联对端。
   const update = ref({
     checking: false, hasUpdate: false, latestVersion: '', releaseNotes: '',
-    downloadUrl: '', assetName: '', statusMessage: '', checkError: '', dialogVisible: false
+    downloadUrl: '', assetName: '', origin: '', peerName: '', peerVersion: '', peerHost: '',
+    statusMessage: '', checkError: '', dialogVisible: false
   })
   const updateProgress = ref({
     phase: 'idle', percent: 0, bytesReceived: 0, totalBytes: 0,
-    fileName: '', filePath: '', error: ''
+    fileName: '', filePath: '', origin: '', peerName: '', error: ''
   })
   const receiverRunning = ref(false)
   const senderRunning = ref(false)
@@ -601,6 +603,10 @@ export function useStatus() {
     update.value.releaseNotes = data.releaseNotes || ''
     update.value.downloadUrl = data.downloadUrl || ''
     update.value.assetName = data.assetName || ''
+    update.value.origin = data.origin || ''
+    update.value.peerName = data.peerName || ''
+    update.value.peerVersion = data.peerVersion || ''
+    update.value.peerHost = data.peerHost || ''
     update.value.checkError = data.checkError || ''
   }
 
@@ -614,8 +620,15 @@ export function useStatus() {
       totalBytes: Number(data.totalBytes) || 0,
       fileName: data.fileName || '',
       filePath: data.filePath || '',
+      origin: data.origin || '',
+      peerName: data.peerName || '',
       error: data.error || ''
     }
+  }
+
+  /** 更新来源中文标识，用于弹窗标题、进度与设置页提示。 */
+  function updateOriginLabel() {
+    return update.value.origin === 'peer' ? '互联升级' : '在线更新'
   }
 
   /** 启动更新后持续轮询下载进度，完成后自动停止。 */
@@ -632,15 +645,19 @@ export function useStatus() {
       if (!response.ok) throw new Error('HTTP ' + response.status)
       const data = await response.json()
       applyUpdateProgress(data)
+      const isPeer = data.origin === 'peer' || update.value.origin === 'peer'
+      const source = isPeer ? `互联设备 ${data.peerName || update.value.peerName || ''}`.trim() : '在线更新源'
       if (data.phase === 'downloading') {
-        update.value.statusMessage = `正在下载 ${data.percent || 0}%`
+        update.value.statusMessage = `正在从${source}传输 ${data.percent || 0}%`
       } else if (data.phase === 'installing') {
-        update.value.statusMessage = '下载完成，正在安装并重启…'
+        update.value.statusMessage = isPeer
+          ? '互联包传输完成，正在安装并重启…'
+          : '下载完成，正在安装并重启…'
       } else if (data.phase === 'ready') {
-        update.value.statusMessage = '下载完成（验证模式，未安装）'
+        update.value.statusMessage = '传输完成（验证模式，未安装）'
       } else if (data.phase === 'error') {
-        update.value.checkError = data.error || '更新下载失败'
-        update.value.statusMessage = '下载失败：' + update.value.checkError
+        update.value.checkError = data.error || '更新传输失败'
+        update.value.statusMessage = '传输失败：' + update.value.checkError
       }
       if (data.phase !== 'downloading' && updatePollTimer) {
         clearInterval(updatePollTimer)
@@ -674,7 +691,9 @@ export function useStatus() {
           continue
         }
         if (data.hasUpdate) {
-          update.value.statusMessage = `发现新版本 ${data.latestVersion}`
+          update.value.statusMessage = data.origin === 'peer'
+            ? `发现互联设备 ${data.peerName || ''} 的新版本 ${data.latestVersion}`
+            : `发现新版本 ${data.latestVersion}`
           update.value.dialogVisible = true
         }
         return
@@ -698,9 +717,10 @@ export function useStatus() {
       if (!response.ok) throw new Error('HTTP ' + response.status)
       const data = await response.json()
       applyUpdateCheck(data)
-      update.value.statusMessage = data.message || (data.hasUpdate
-        ? `发现新版本 ${data.latestVersion}`
-        : '已是最新版本')
+      const tag = data.origin === 'peer' ? `（互联设备 ${data.peerName || ''}）` : ''
+      update.value.statusMessage = data.message
+        ? data.message + tag
+        : (data.hasUpdate ? `发现新版本 ${data.latestVersion}${tag}` : '已是最新版本')
       if (data.checkError) update.value.checkError = data.checkError
     } catch (error) {
       update.value.checkError = error.message
@@ -755,7 +775,7 @@ export function useStatus() {
   return {
     senders, receivers, onlineCount, apiOk, loaded, loading, lastUpdate, intervalMs,
     appVersion, installerFileName, updateMessage,
-    update, updateProgress, checkForUpdates, startUpdateDownload, hideUpdateDialog, fetchUpdateProgress,
+    update, updateProgress, updateOriginLabel, checkForUpdates, startUpdateDownload, hideUpdateDialog, fetchUpdateProgress,
     hasOnline, newestHeartbeat, receiverRunning, senderRunning, senderInfo, senderDetail, stats, trend,
     config, configForm, savingConfig, configError, configMessage,
     receiverPortForm, savingReceiverPort, receiverPortError, receiverPortMessage, saveReceiverPort,

@@ -69,6 +69,21 @@ public enum PayloadType : byte
     /// <since>2026-11-30 10:45:10</since>
     Heartbeat = 4,
 
+    /// <summary>互联升级请求帧：低版本端发往高版本端接收端，请求推送当前版本安装包。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 01:10:00</since>
+    PeerUpdateRequest = 5,
+
+    /// <summary>互联升级包元信息帧：携带版本号、文件名、大小与 sha256。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 01:10:02</since>
+    PeerMeta = 6,
+
+    /// <summary>互联升级包数据分片帧，配合 End 帧标记结束。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 01:10:04</since>
+    PeerChunk = 7,
+
     /// <summary>结束帧，标记一次传输的所有分片已发完。</summary>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 09:58:36</since>

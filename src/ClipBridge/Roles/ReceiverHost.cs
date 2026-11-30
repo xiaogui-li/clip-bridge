@@ -144,6 +144,13 @@ public sealed class ReceiverHost : IDisposable
                         await SendAck(stream, keyBytes, uint.MaxValue, 0).ConfigureAwait(false);
                         break;
                     }
+                    // 互联升级请求：委托 PeerUpdateService 在同一连接上推送当前版本安装包，
+                    // 之后本连接专用于升级传输，不再走剪贴板重组逻辑。
+                    if (frame.Type == PayloadType.PeerUpdateRequest)
+                    {
+                        await PeerUpdateService.ServeRequestAsync(stream, keyBytes, frame).ConfigureAwait(false);
+                        return;
+                    }
                     if (frame.Type != PayloadType.Text && frame.Type != PayloadType.Image)
                     {
                         Console.Error.WriteLine($"[receiver-host] 暂不支持的类型 {(byte)frame.Type}，丢弃");

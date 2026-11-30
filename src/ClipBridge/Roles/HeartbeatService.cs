@@ -17,6 +17,7 @@ public sealed class HeartbeatService : IDisposable
     private readonly byte[] _keyBytes;
     private readonly string _senderId;
     private readonly int _intervalMs;
+    private readonly int _listenPort;
     private CancellationTokenSource? _cts;
     private Task? _worker;
 
@@ -41,9 +42,10 @@ public sealed class HeartbeatService : IDisposable
     /// <param name="key">共享密钥。</param>
     /// <param name="senderId">发送端唯一标识。</param>
     /// <param name="intervalMs">心跳间隔毫秒，默认 5000。</param>
+    /// <param name="listenPort">本机接收端监听端口，随心跳上报供互联升级回连；默认 0 表示未启用。</param>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 10:45:58</since>
-    public HeartbeatService(string host, int port, string key, string senderId, int intervalMs = 5000)
+    public HeartbeatService(string host, int port, string key, string senderId, int intervalMs = 5000, int listenPort = 0)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(key);
@@ -52,6 +54,7 @@ public sealed class HeartbeatService : IDisposable
         _keyBytes = Encoding.UTF8.GetBytes(key);
         _senderId = senderId;
         _intervalMs = intervalMs;
+        _listenPort = listenPort;
     }
 
     /// <summary>启动后台心跳循环：先立即探活一次，再按间隔周期发送。</summary>
@@ -106,7 +109,7 @@ public sealed class HeartbeatService : IDisposable
         {
             await client.ConnectAsync(_host, _port, ct).ConfigureAwait(false);
             using NetworkStream stream = client.GetStream();
-            byte[] payload = HeartbeatPayload.CreateCurrent(_senderId).ToBytes();
+            byte[] payload = HeartbeatPayload.CreateCurrent(_senderId, _listenPort).ToBytes();
             byte[] frame = new ProtocolFrame
             {
                 Type = PayloadType.Heartbeat,

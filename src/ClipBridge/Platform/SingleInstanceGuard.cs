@@ -8,10 +8,17 @@ namespace ClipBridge.Platform;
 /// <since>2026-11-30 17:21:10</since>
 public sealed class SingleInstanceGuard : IDisposable
 {
-    /// <summary>互斥体名称；Local 前缀限定在当前用户会话，避免不同用户互相干扰。</summary>
+    /// <summary>
+    /// 互斥体名称；Local 前缀限定在当前用户会话。默认全局单实例；
+    /// 设置 CLIPBRIDGE_INSTANCE_TAG 时追加后缀，允许同机并行多个隔离实例（联调/测试用）。
+    /// </summary>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 17:21:12</since>
-    private const string MutexName = @"Local\ClipBridge_UI_SingleInstance";
+    private static string MutexName =>
+        @"Local\ClipBridge_UI_SingleInstance"
+        + (Environment.GetEnvironmentVariable("CLIPBRIDGE_INSTANCE_TAG") is { Length: > 0 } tag
+            ? "_" + tag
+            : string.Empty);
 
     /// <summary>当前进程持有的互斥体；未取得所有权时为 null。</summary>
     /// <author>xiaogui</author>

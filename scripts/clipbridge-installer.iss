@@ -1,11 +1,12 @@
 ; ClipBridge Windows 安装包脚本（Inno Setup 7）
-; 由 scripts/publish-package.bat 调用，版本号与架构通过 /D 传入，未传时取此处默认值。
+; 版本号从已编译的 portable\clipbridge.exe 版本资源读取（源头为仓库根 VERSION 文件），不再写死。
+; 架构通过 /D 传入，未传时取 x64。
 ; 输出：publish\installer\clipbridge-win-<架构>-<三段版本号>.exe
 ; @author xiaogui
 ; @since 2026-11-30 23:22:10
 
 #ifndef AppVersion
-  #define AppVersion "0.0.3"
+  #define AppVersion GetFileProductVersionString(AddBackslash(SourcePath) + "..\publish\portable\clipbridge.exe")
 #endif
 #ifndef TargetArch
   #define TargetArch "x64"

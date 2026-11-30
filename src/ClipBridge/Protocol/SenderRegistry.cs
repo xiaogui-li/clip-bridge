@@ -29,6 +29,18 @@ public sealed class SenderStatus
     [JsonPropertyName("remoteIp")]
     public string RemoteIp { get; set; } = string.Empty;
 
+    /// <summary>获取发送端上报的 ClipBridge 版本（三段式），空表示对端为旧版。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 01:10:10</since>
+    [JsonPropertyName("version")]
+    public string Version { get; set; } = string.Empty;
+
+    /// <summary>获取发送端接收服务监听端口，供互联升级回连；0 表示未上报。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 01:10:12</since>
+    [JsonPropertyName("listenPort")]
+    public int ListenPort { get; set; }
+
     /// <summary>获取最近一次心跳的 UTC 时间。</summary>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 13:58:44</since>
@@ -67,6 +79,8 @@ public static class SenderRegistry
                 SenderId = payload.SenderId,
                 MachineName = payload.MachineName,
                 RemoteIp = remoteIp,
+                Version = payload.Version,
+                ListenPort = payload.ListenPort,
                 LastSeenUtc = DateTime.UtcNow,
                 IsOnline = true
             },
@@ -74,6 +88,8 @@ public static class SenderRegistry
             {
                 old.MachineName = payload.MachineName;
                 old.RemoteIp = remoteIp;
+                old.Version = payload.Version;
+                old.ListenPort = payload.ListenPort;
                 old.LastSeenUtc = DateTime.UtcNow;
                 old.IsOnline = true;
                 return old;
@@ -107,6 +123,8 @@ public static class SenderRegistry
                 SenderId = e.SenderId,
                 MachineName = e.MachineName,
                 RemoteIp = e.RemoteIp,
+                Version = e.Version,
+                ListenPort = e.ListenPort,
                 LastSeenUtc = e.LastSeenUtc,
                 IsOnline = e.IsOnline
             })

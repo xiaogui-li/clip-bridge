@@ -119,7 +119,8 @@ public sealed class SenderHost : IDisposable
         }
 
         string senderId = $"{Environment.MachineName}-{Environment.ProcessId}";
-        using HeartbeatService heartbeat = new(_host, _port, _key, senderId);
+        // 随心跳上报本机接收端端口，使对端接收端能发现本端并回连请求互联升级包。
+        using HeartbeatService heartbeat = new(_host, _port, _key, senderId, listenPort: _settings.ReceiverPort);
         _heartbeat = heartbeat;
         heartbeat.Start();
         try

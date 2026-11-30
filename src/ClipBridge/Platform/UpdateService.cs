@@ -5,8 +5,9 @@ using System.Text.Json;
 namespace ClipBridge.Platform;
 
 /// <summary>
-/// 应用更新服务：从 Release 接口读取最新版本、下载安装包并暴露进度，下载完成后静默安装并重启应用。
-/// 默认读取 Gitee Release；可通过 CLIPBRIDGE_UPDATE_URL 覆盖为兼容的 JSON 接口。
+/// 应用更新服务：读取最新版本、下载安装包并暴露进度，下载完成后静默安装并重启应用。
+/// 来源分两种：外网 Release（origin=gitee，默认 Gitee，可用 CLIPBRIDGE_UPDATE_URL 覆盖）与
+/// 互联设备（origin=peer，由 SenderRegistry 心跳发现更高版本的对端，经 PeerUpdateService 传输安装包）。
 /// </summary>
 /// <author>xiaogui</author>
 /// <since>2026-11-30 23:42:00</since>
@@ -30,21 +31,25 @@ public sealed class UpdateService
     private readonly object _gate = new();
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private readonly Action _exitApp;
+    private readonly Func<string> _getPeerKey;
     private Task<UpdateInfo>? _checkTask;
     private Task? _downloadTask;
     private UpdateInfo? _result;
     private bool _checking;
     private DownloadState _download = new();
+    private PeerUpdateService.PeerCandidate? _peerCandidate;
 
     /// <summary>
     /// 初始化更新服务。
     /// </summary>
     /// <param name="exitApp">安装完成后退出当前应用的委托。</param>
+    /// <param name="getPeerKey">读取本端发往互联对端的共享密钥的委托，默认取环境变量或常见默认值。</param>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 23:42:08</since>
-    public UpdateService(Action exitApp)
+    public UpdateService(Action exitApp, Func<string>? getPeerKey = null)
     {
         _exitApp = exitApp;
+        _getPeerKey = getPeerKey ?? (() => Environment.GetEnvironmentVariable("CLIPBRIDGE_SENDER_KEY") ?? "mysecret123");
     }
 
     /// <summary>
@@ -67,6 +72,10 @@ public sealed class UpdateService
                 releaseNotes = info?.ReleaseNotes ?? string.Empty,
                 downloadUrl = info?.DownloadUrl ?? string.Empty,
                 assetName = info?.AssetName ?? string.Empty,
+                origin = info?.Origin ?? string.Empty,
+                peerName = info?.PeerName ?? string.Empty,
+                peerVersion = info?.PeerVersion ?? string.Empty,
+                peerHost = info?.PeerHost ?? string.Empty,
                 checkedAtUtc = info?.CheckedAtUtc,
                 message = info?.Message ?? string.Empty,
                 checkError = info?.CheckError ?? string.Empty
@@ -120,12 +129,13 @@ public sealed class UpdateService
             info = _result ?? new UpdateInfo();
         }
 
-        if (!info.HasUpdate || string.IsNullOrWhiteSpace(info.DownloadUrl))
+        if (!info.HasUpdate)
         {
             info = await CheckAsync(force: true).ConfigureAwait(false);
         }
 
-        if (!info.HasUpdate || string.IsNullOrWhiteSpace(info.DownloadUrl))
+        bool peerMode = string.Equals(info.Origin, "peer", StringComparison.Ordinal);
+        if (!info.HasUpdate || (!peerMode && string.IsNullOrWhiteSpace(info.DownloadUrl)))
         {
             return new
             {
@@ -144,9 +154,14 @@ public sealed class UpdateService
             {
                 Phase = "downloading",
                 Percent = 0,
-                FileName = info.AssetName
+                FileName = info.AssetName,
+                Origin = info.Origin,
+                PeerName = info.PeerName
             };
-            _downloadTask = Task.Run(() => DownloadAndInstallAsync(info));
+            // 互联升级与外网升级共用同一套进度与安装链路，仅"取包"环节不同。
+            _downloadTask = peerMode
+                ? Task.Run(() => DownloadFromPeerAndInstallAsync(info))
+                : Task.Run(() => DownloadAndInstallAsync(info));
             return new { ok = true, started = true, progress = Snapshot(_download) };
         }
     }
@@ -186,23 +201,79 @@ public sealed class UpdateService
                 : string.IsNullOrWhiteSpace(info.LatestVersion)
                     ? "检查完成，暂无已发布的更新"
                     : $"已是最新版本 {info.LatestVersion}";
+
+            // 外网无更新时再查互联设备：云桌面可无外网，仅靠局域网对端提供安装包。
+            if (!info.HasUpdate)
+            {
+                UpdateInfo? peerInfo = await TryPeerUpdateAsync().ConfigureAwait(false);
+                if (peerInfo is not null)
+                {
+                    info = peerInfo;
+                }
+            }
             lock (_gate) _result = info;
             return info;
         }
         catch (Exception ex)
         {
+            Console.Error.WriteLine($"[update] 外网检查更新失败：{ex.Message}");
+            // 外网不可用（无网络/DNS/被墙）时，互联设备仍可能可用，回退到 peer 来源。
+            UpdateInfo? peerInfo = await TryPeerUpdateAsync().ConfigureAwait(false);
+            if (peerInfo is not null)
+            {
+                lock (_gate) _result = peerInfo;
+                return peerInfo;
+            }
             UpdateInfo failed = new()
             {
                 Message = "检查更新失败",
                 CheckError = ex.Message
             };
             lock (_gate) _result = failed;
-            Console.Error.WriteLine($"[update] 检查更新失败：{ex.Message}");
             return failed;
         }
         finally
         {
             lock (_gate) _checking = false;
+        }
+    }
+
+    /// <summary>
+    /// 探测互联设备：从心跳注册表找版本更高的在线对端，确认其 updates/ 有当前版本安装包后，
+    /// 生成 origin=peer 的更新信息。没有更高版本对端或对方无包时返回 null。
+    /// </summary>
+    /// <returns>互联来源的更新信息，或 null。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 01:10:30</since>
+    private async Task<UpdateInfo?> TryPeerUpdateAsync()
+    {
+        PeerUpdateService.PeerCandidate? peer = PeerUpdateService.FindNewerPeer(_getPeerKey);
+        if (peer is null) return null;
+        try
+        {
+            PeerUpdateService.PullResult probe = await PeerUpdateService.PullAsync(peer, "probe").ConfigureAwait(false);
+            if (!probe.Ok || !probe.HasPackage)
+            {
+                Console.WriteLine($"[update] 互联对端 {peer.MachineName} 版本更高，但无可用安装包，忽略该比对结果");
+                return null;
+            }
+            lock (_gate) _peerCandidate = peer;
+            return new UpdateInfo
+            {
+                HasUpdate = true,
+                Origin = "peer",
+                LatestVersion = peer.Version,
+                PeerName = peer.MachineName,
+                PeerVersion = peer.Version,
+                PeerHost = peer.Host,
+                ReleaseNotes = $"互联设备 **{peer.MachineName}**（{peer.Host}）已是 {peer.Version}，其安装包可通过互联通道传输，无需外网。",
+                Message = $"发现互联设备 {peer.MachineName} 的新版本 {peer.Version}"
+            };
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[update] 互联升级探测失败：{ex.Message}");
+            return null;
         }
     }
 
@@ -272,6 +343,70 @@ public sealed class UpdateService
             // TEMP 场景：下载或安装失败都要删除安装包，避免残留；
             // 存储目录场景保留当前包（安装成功后亦保留），只由下载前的清理逻辑裁撤旧包。
             if (useTemp && finalPath is not null && File.Exists(finalPath))
+                TryDeleteFile(finalPath);
+        }
+    }
+
+    /// <summary>
+    /// 从互联设备拉取安装包，落盘到自身 updates/、只保留当前包，再走与外网升级相同的安装与重启链路。
+    /// 互联包与外网包同样保留在 updates/ 便于手动重装。
+    /// </summary>
+    /// <param name="info">互联来源的更新信息。</param>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 01:10:34</since>
+    private async Task DownloadFromPeerAndInstallAsync(UpdateInfo info)
+    {
+        string? finalPath = null;
+        try
+        {
+            PeerUpdateService.PeerCandidate? peer;
+            lock (_gate) peer = _peerCandidate;
+            peer ??= PeerUpdateService.FindNewerPeer(_getPeerKey);
+            if (peer is null)
+                throw new InvalidOperationException("互联对端已离线，无法传输安装包");
+
+            string directory = Path.Combine(StorageLocator.Resolve(), "updates");
+            if (!TryPrepareDirectory(directory))
+                throw new IOException("存储目录 updates/ 不可写，互联升级需要该目录落盘");
+
+            PeerUpdateService.PullResult pull = await PeerUpdateService.PullAsync(peer, "download", percent =>
+            {
+                lock (_gate) _download.Percent = percent;
+            }).ConfigureAwait(false);
+            if (!pull.Ok || !pull.HasPackage)
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(pull.Message) ? "互联安装包传输失败" : pull.Message);
+            finalPath = pull.PackagePath;
+
+            if (string.IsNullOrWhiteSpace(finalPath)
+                || !finalPath.StartsWith(directory, StringComparison.OrdinalIgnoreCase)
+                || !File.Exists(finalPath))
+                throw new IOException("互联安装包落盘失败");
+
+            // 与外网包一致：只保留当前包。
+            PrunePackages(directory, finalPath);
+
+            lock (_gate)
+            {
+                _download.Percent = 100;
+                _download.TotalBytes = new FileInfo(finalPath).Length;
+                _download.BytesReceived = _download.TotalBytes;
+                _download.FilePath = finalPath;
+                _download.FileName = Path.GetFileName(finalPath);
+                _download.Source = "storage";
+                _download.Phase = "installing";
+            }
+            Install(finalPath, deleteAfterInstall: false);
+        }
+        catch (Exception ex)
+        {
+            lock (_gate)
+            {
+                _download.Phase = "error";
+                _download.Error = ex.Message;
+            }
+            Console.Error.WriteLine($"[update] 互联升级失败：{ex.Message}");
+            // 互联包落 storage，失败时清掉半成品，避免只留半截包。
+            if (finalPath is not null && File.Exists(finalPath))
                 TryDeleteFile(finalPath);
         }
     }
@@ -654,6 +789,8 @@ public sealed class UpdateService
         fileName = state.FileName,
         filePath = state.FilePath,
         source = state.Source,
+        origin = state.Origin,
+        peerName = state.PeerName,
         error = state.Error
     };
 
@@ -667,6 +804,11 @@ public sealed class UpdateService
         public string ReleaseNotes { get; set; } = string.Empty;
         public string DownloadUrl { get; set; } = string.Empty;
         public string AssetName { get; set; } = string.Empty;
+        /// <summary>更新来源：gitee=外网 Release，peer=互联设备。</summary>
+        public string Origin { get; set; } = "gitee";
+        public string PeerName { get; set; } = string.Empty;
+        public string PeerVersion { get; set; } = string.Empty;
+        public string PeerHost { get; set; } = string.Empty;
         public DateTime? CheckedAtUtc { get; set; } = DateTime.UtcNow;
         public string Message { get; set; } = string.Empty;
         public string CheckError { get; set; } = string.Empty;
@@ -684,6 +826,9 @@ public sealed class UpdateService
         public string FileName { get; set; } = string.Empty;
         public string FilePath { get; set; } = string.Empty;
         public string Source { get; set; } = string.Empty;
+        /// <summary>更新来源：gitee 或 peer。</summary>
+        public string Origin { get; set; } = string.Empty;
+        public string PeerName { get; set; } = string.Empty;
         public string Error { get; set; } = string.Empty;
     }
 }

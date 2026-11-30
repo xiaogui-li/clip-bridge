@@ -26,10 +26,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Generate WiX source from a directory")
     parser.add_argument("--source", required=True, help="portable 目录绝对路径")
     parser.add_argument("--output", required=True, help="输出 .wxs 路径")
-    parser.add_argument("--version", default="0.0.3", help="三段式产品版本")
+    parser.add_argument("--version", default=None, help="三段式产品版本；不传时读取仓库根 VERSION 文件")
     parser.add_argument("--arch", default="x64", help="目标架构")
     parser.add_argument("--icon", required=True, help="图标 .ico 绝对路径")
     args = parser.parse_args()
+
+    version = args.version
+    if not version:
+        version_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "VERSION")
+        with open(version_file, encoding="utf-8") as handle:
+            version = handle.read().strip()
+    args.version = version
 
     source = os.path.abspath(args.source)
     if not os.path.isdir(source):

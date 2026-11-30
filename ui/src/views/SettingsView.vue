@@ -13,13 +13,17 @@ import MarkdownContent from '../components/MarkdownContent.vue'
 
 const props = defineProps({ status: { type: Object, required: true } })
 
+const isPeerUpdate = computed(() =>
+  props.status.update?.origin === 'peer' || props.status.updateProgress?.origin === 'peer')
+
 const updateButtonText = computed(() => {
   const phase = props.status.updateProgress?.phase
   if (phase === 'downloading') return `${props.status.updateProgress.percent}%`
   if (phase === 'installing') return '安装中…'
   if (phase === 'ready') return '已下载'
   if (props.status.update?.checking) return '检查中…'
-  return props.status.update?.hasUpdate ? '下载更新' : '检查更新'
+  if (props.status.update?.hasUpdate) return isPeerUpdate.value ? '互联更新' : '下载更新'
+  return '检查更新'
 })
 
 const updateButtonSolid = computed(() => {
@@ -29,9 +33,15 @@ const updateButtonSolid = computed(() => {
 
 const updateInlineMessage = computed(() => {
   const phase = props.status.updateProgress?.phase
-  if (phase === 'downloading') return `正在下载 ${props.status.updateProgress.fileName || '安装包'}`
-  if (phase === 'installing') return '下载完成，正在安装并重启…'
-  if (phase === 'ready') return '下载完成（验证模式，未安装）'
+  const peer = isPeerUpdate.value
+  const name = props.status.updateProgress?.peerName || props.status.update?.peerName || ''
+  if (phase === 'downloading') {
+    return peer
+      ? `正在从互联设备 ${name} 传输 ${props.status.updateProgress.fileName || '安装包'}`
+      : `正在下载 ${props.status.updateProgress.fileName || '安装包'}`
+  }
+  if (phase === 'installing') return peer ? '互联包传输完成，正在安装并重启…' : '下载完成，正在安装并重启…'
+  if (phase === 'ready') return '传输完成（验证模式，未安装）'
   return props.status.update?.statusMessage || ''
 })
 
@@ -130,7 +140,15 @@ function applyCloseBehavior() {
         <span class="update-inline" :class="{ error: !!status.update.checkError }">{{ updateInlineMessage }}</span>
       </div>
       <div v-if="status.update.hasUpdate" class="release-notes">
-        <div class="release-title">更新说明 · {{ status.update.latestVersion }}</div>
+        <div class="release-title">
+          <span class="origin-tag" :class="{ peer: status.update.origin === 'peer' }">
+            {{ status.update.origin === 'peer' ? '互联升级' : '在线更新' }}
+          </span>
+          更新说明 · {{ status.update.latestVersion }}
+        </div>
+        <p v-if="status.update.origin === 'peer'" class="peer-hint">
+          来源：互联设备 {{ status.update.peerName }}（{{ status.update.peerHost }}），无需外网
+        </p>
         <MarkdownContent :markdown="status.update.releaseNotes || '暂无更新说明'" max-height="220px" />
       </div>
     </section>
@@ -309,6 +327,16 @@ function applyCloseBehavior() {
 .release-title {
   margin-bottom: 8px; font-family: var(--font-head); font-size: 12px;
   color: var(--color-secondary); letter-spacing: .5px;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.origin-tag {
+  display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px;
+  font-size: 11px; background: var(--color-muted); color: var(--color-muted-foreground);
+  border: 1px solid var(--color-border);
+}
+.origin-tag.peer { background: #7C3AED22; color: #A78BFA; border-color: #7C3AED55; }
+.peer-hint {
+  margin: 0 0 8px !important; font-size: 11px !important; color: #C4B5FD !important;
 }
 .warn-text { margin-top: 14px; font-size: 12px; color: var(--amber); }
 .ok { margin-top: 12px; font-size: 12px; color: var(--color-secondary); }

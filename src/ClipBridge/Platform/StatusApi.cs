@@ -366,6 +366,10 @@ public sealed class StatusApi : IDisposable
                     hasUpdate = info?.HasUpdate ?? false,
                     latestVersion = info?.LatestVersion ?? string.Empty,
                     releaseNotes = info?.ReleaseNotes ?? string.Empty,
+                    origin = info?.Origin ?? string.Empty,
+                    peerName = info?.PeerName ?? string.Empty,
+                    peerVersion = info?.PeerVersion ?? string.Empty,
+                    peerHost = info?.PeerHost ?? string.Empty,
                     message = info?.Message ?? "后端未配置更新服务",
                     checkError = info?.CheckError ?? string.Empty
                 }).ConfigureAwait(false);

@@ -11,11 +11,6 @@ namespace ClipBridge.Platform;
 /// <since>2026-11-30 23:14:10</since>
 public static class AppVersion
 {
-    /// <summary>无法从程序集读取时的回退值，需与 csproj 的 Version 保持一致。</summary>
-    /// <author>xiaogui</author>
-    /// <since>2026-11-30 23:14:12</since>
-    private const string Fallback = "0.0.3";
-
     /// <summary>当前应用版本（三段式）。</summary>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 23:14:14</since>
@@ -46,6 +41,7 @@ public static class AppVersion
             if (match.Success) return match.Value;
         }
         Version? version = assembly.GetName().Version;
-        return version is null ? Fallback : $"{version.Major}.{version.Minor}.{version.Build}";
+        // 异常兜底：正常程序集恒带版本，此处仅在元数据缺失的非正常情况下触发。
+        return version is null ? "0.0.0" : $"{version.Major}.{version.Minor}.{version.Build}";
     }
 }

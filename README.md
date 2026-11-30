@@ -39,7 +39,7 @@
 
 目标平台：**Windows x64**。exe 自包含 .NET 运行时；界面依赖系统 WebView2 Runtime（Win11 / 新版 Edge 通常已内置）。
 
-版本号采用三段式 `x.y.z`（当前 `0.0.3`），以 `src/ClipBridge/ClipBridge.csproj` 的 `Version` 为唯一来源；`/api/status` 的 `appVersion` 与设置页「当前版本」均读取程序集版本，exe/msi 安装包文件名同步带上版本号。
+版本号采用三段式 `x.y.z`，**唯一来源为仓库根 `VERSION` 文件**（改这一处即可，升版不需要改其他文件）。csproj 在构建时读取该文件生成程序集版本；`/api/status` 的 `appVersion` 与设置页「当前版本」均从程序集读取；exe 安装包由 Inno Setup 从 exe 版本资源读取；msi 由 `gen_msi_wxs.py` 读取同一文件；打包脚本也读取它用于产物命名。
 
 更新默认检查 [Gitee Releases](https://gitee.com/li-zeye/clip-bridge/releases)：Release 标签需含三段版本号，说明正文按 Markdown 渲染，附件使用 `clipbridge-win-x64-<版本>.exe` 或 `.msi`。可用 `CLIPBRIDGE_UPDATE_URL` 指向兼容的 JSON 接口，`CLIPBRIDGE_UPDATE_SKIP_INSTALL=1` 仅用于验证下载流程。
 
@@ -100,6 +100,16 @@ clip-bridge/
 安装包优先下载到**存储目录的 `updates/` 子目录**，并在下载新包时清除该目录内其余安装包（含更高版本），始终只保留当前一个；安装成功后该包保留，便于手动重装。存储目录不可写时自动回退到系统临时目录 `%TEMP%\ClipBridge\updates`，该场景在安装进程退出后由重启脚本删除安装包（安装失败同样立即删除），不残留临时文件。进度接口 `/api/update/progress` 的 `source` 字段标明本次来源（`storage` / `temp`）。
 
 手动检查时提示与按钮同排展示；下载更新时按钮显示百分比，更新说明位于按钮下方并带滚动条。检查失败、下载失败与安装阶段均有明确状态提示。
+
+### 互联升级（无外网设备）
+
+无法访问外网的设备（如内网云桌面）可由**已互联且版本更高的对端**直接传输安装包升级，全程不依赖外网。前提：两端都运行界面程序、收发端均已启动并互联（心跳互相可见），且共享密钥一致；高版本端的**存储目录 `updates/` 中需存在其当前版本的安装包**（通常由外网更新下载后保留），没有则忽略该版本比对结果、不传输。
+
+原理：心跳帧携带本机版本与接收端监听端口，接收端据此维护在线发送端列表。检查更新时，外网源无更新或不可达会回退扫描在线对端，发现更高版本且对方有包即生成互联更新信息；低版本端主动回连对端接收端，用现有分片/ACK/HMAC 通道拉取安装包，校验 sha256 后落盘到自身 `updates/`、只保留当前包，随后走与外网升级相同的静默安装与重启链路，弹窗与确认流程一致。
+
+标识：更新接口 `/api/update/status`、`/api/update/check` 与进度接口 `/api/update/progress` 均返回 `origin`（`gitee` 外网 / `peer` 互联）及 `peerName`、`peerVersion`、`peerHost`。弹窗标题、更新说明、设置页按钮与后台下载悬浮窗都会据此显示「互联升级 · 来自设备 XXX」标识，与外网更新明显区分。
+
+联调提示：同一台机器并行两个实例时，可用 `CLIPBRIDGE_INSTANCE_TAG` 区分单实例互斥体，并给两端配置不同热键、不同端口、不同 `CLIPBRIDGE_STORAGE_DIR`；本机两端意味着两端机器名相同，`peerName` 会显示同一机器名，属正常现象。
 
 ## ⌨️ 命令行用法
 
@@ -168,7 +178,7 @@ cd ..
 scripts\publish-package.bat
 ```
 
-脚本会先构建 Vue，再发布到 `publish/portable/`，生成 `publish/clipbridge-package.zip`，随后调用 Inno Setup 生成 exe 安装包、调用 WiX（先由 `scripts/gen_msi_wxs.py` 扫描 portable 目录生成 wxs）生成 msi 安装包，均落在 `publish/installer/`，同时清理仓库根目录的历史 zip。版本号在脚本顶部 `APP_VERSION` 处维护，需与 csproj 的 `Version` 保持一致；exe 安装脚本 `scripts/clipbridge-installer.iss` 接收 `/DAppVersion`、`/DTargetArch` 参数决定输出文件名。
+脚本会先构建 Vue，再发布到 `publish/portable/`，生成 `publish/clipbridge-package.zip`，随后调用 Inno Setup 生成 exe 安装包、调用 WiX（先由 `scripts/gen_msi_wxs.py` 扫描 portable 目录生成 wxs）生成 msi 安装包，均落在 `publish/installer/`，同时清理仓库根目录的历史 zip。版本号统一从仓库根 `VERSION` 文件读取，不再在脚本或 csproj 中重复维护；exe 安装脚本 `scripts/clipbridge-installer.iss` 从 exe 版本资源读取版本号，仅接收 `/DTargetArch` 参数决定架构。
 
 > 注意：`scripts/publish-package.bat` 顶部「本机路径配置」中的 `DOTNET_ROOT`、`ISCC`、`WIX` 为构建机工具路径（本机分别为 `E:\_WorkTools\net-sdk`、`D:\_WorkTools\InnoSetup7\app\ISCC.exe`、`%USERPROFILE%\.dotnet\tools\wix.exe`），换机器构建时按实际路径修改即可；脚本内已用注释标注。
 

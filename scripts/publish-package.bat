@@ -18,6 +18,9 @@ chcp 65001 >nul
 cd /d "%ROOT%"
 set ROOT=%CD%
 
+REM 版本号唯一来源：仓库根 VERSION 文件；本脚本不写死版本号，仅读取用于产物命名。
+set /p APP_VERSION=<"%ROOT%\VERSION"
+
 cd /d "%ROOT%\ui"
 call npm run build
 if errorlevel 1 exit /b 1
@@ -28,7 +31,6 @@ REM publish\ is the delivery root.
 REM portable\ holds the extracted-ready executable directory.
 REM clipbridge-package.zip is compressed from portable\ and stays under publish\.
 REM installer\ holds the exe and msi installers.
-set APP_VERSION=0.0.3
 set TARGET_ARCH=x64
 set PUBDIR=%ROOT%\publish
 set APPDIR=%PUBDIR%\portable
@@ -45,7 +47,7 @@ if exist "%INSTALLERDIR%\*.msi" del /Q "%INSTALLERDIR%\*.msi"
 REM Remove the legacy zip at repository root so only the new location is used.
 if exist "%ROOT%\clipbridge-package.zip" del /Q "%ROOT%\clipbridge-package.zip"
 
-dotnet publish src\ClipBridge\ClipBridge.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:DebugType=None -p:Version=%APP_VERSION% -o "%APPDIR%"
+dotnet publish src\ClipBridge\ClipBridge.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:DebugType=None -o "%APPDIR%"
 if errorlevel 1 exit /b 1
 
 copy /Y "%ROOT%\scripts\start-sender.bat" "%APPDIR%\" >nul
@@ -62,7 +64,7 @@ if not exist "%ISCC%" (
   echo Inno Setup compiler not found: %ISCC%
   exit /b 1
 )
-"%ISCC%" /Qp /DAppVersion=%APP_VERSION% /DTargetArch=%TARGET_ARCH% "%ROOT%\scripts\clipbridge-installer.iss"
+"%ISCC%" /Qp /DTargetArch=%TARGET_ARCH% "%ROOT%\scripts\clipbridge-installer.iss"
 if errorlevel 1 exit /b 1
 
 REM Build msi installer: clipbridge-win-<arch>-<version>.msi
@@ -70,7 +72,7 @@ if not exist "%WIX%" (
   echo WiX compiler not found: %WIX%
   exit /b 1
 )
-python "%ROOT%\scripts\gen_msi_wxs.py" --source "%APPDIR%" --output "%WXSFILE%" --version %APP_VERSION% --arch %TARGET_ARCH% --icon "%ROOT%\src\ClipBridge\clipbridge.ico"
+python "%ROOT%\scripts\gen_msi_wxs.py" --source "%APPDIR%" --output "%WXSFILE%" --arch %TARGET_ARCH% --icon "%ROOT%\src\ClipBridge\clipbridge.ico"
 if errorlevel 1 exit /b 1
 "%WIX%" build "%WXSFILE%" -out "%INSTALLERDIR%\clipbridge-win-%TARGET_ARCH%-%APP_VERSION%.msi" -pdbtype none -arch %TARGET_ARCH%
 if errorlevel 1 exit /b 1

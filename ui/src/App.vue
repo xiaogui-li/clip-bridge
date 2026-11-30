@@ -128,9 +128,16 @@ onBeforeUnmount(() => {
     <div v-if="status.update.dialogVisible" class="dialog-mask update-mask" @click.self="status.hideUpdateDialog">
       <div class="dialog update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title">
         <div class="update-head">
-          <h3 id="update-dialog-title">发现新版本 {{ status.update.latestVersion }}</h3>
+          <h3 id="update-dialog-title">
+            <span v-if="status.update.origin === 'peer'" class="origin-badge peer">互联升级</span>
+            <span v-else class="origin-badge">在线更新</span>
+            发现新版本 {{ status.update.latestVersion }}
+          </h3>
           <span class="version-badge">当前版本 <code>{{ status.appVersion }}</code></span>
         </div>
+        <p v-if="status.update.origin === 'peer'" class="peer-tip">
+          来自互联设备 <strong>{{ status.update.peerName }}</strong>（{{ status.update.peerHost }}）· 无需外网，安装包经互联通道传输
+        </p>
         <p class="update-tip">更新说明</p>
         <MarkdownContent
           class="update-notes"
@@ -170,7 +177,7 @@ onBeforeUnmount(() => {
             type="button"
             class="dialog-btn primary"
             @click="status.startUpdateDownload"
-          >立即更新</button>
+          >{{ status.update.origin === 'peer' ? '从互联设备更新' : '立即更新' }}</button>
           <button type="button" class="dialog-cancel" @click="status.hideUpdateDialog">
             {{ status.updateProgress.phase === 'downloading' ? '稍后查看' : '稍后再说' }}
           </button>
@@ -184,7 +191,7 @@ onBeforeUnmount(() => {
       @click="status.update.dialogVisible = true"
     >
       <div class="floating-head">
-        <span>正在下载更新 {{ status.updateProgress.percent }}%</span>
+        <span>{{ status.updateProgress.origin === 'peer' ? '互联升级' : '在线更新' }} {{ status.updateProgress.percent }}%</span>
         <strong>{{ status.appVersion }} → {{ status.update.latestVersion }}</strong>
       </div>
       <div class="progress-track">
@@ -226,6 +233,18 @@ onBeforeUnmount(() => {
 .update-mask { z-index: 120; }
 .update-dialog { width: min(620px, 94vw); gap: 12px; }
 .update-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.update-head h3 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.origin-badge {
+  display: inline-flex; align-items: center; white-space: nowrap;
+  padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  background: var(--color-muted); color: var(--color-muted-foreground); border: 1px solid var(--color-border);
+}
+.origin-badge.peer { background: #7C3AED22; color: #A78BFA; border-color: #7C3AED55; }
+.peer-tip {
+  margin: 0 !important; padding: 8px 10px; border-radius: 8px; font-size: 12px !important;
+  background: #7C3AED18; border: 1px solid #7C3AED44; color: #C4B5FD !important;
+}
+.peer-tip strong { color: #DDD6FE; }
 .version-badge {
   display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
   padding: 4px 10px; border: 1px solid var(--color-border); border-radius: 999px;
