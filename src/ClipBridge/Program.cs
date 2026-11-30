@@ -1,0 +1,278 @@
+using System.Diagnostics;
+using ClipBridge.Platform;
+using ClipBridge.Roles;
+
+namespace ClipBridge;
+
+/// <summary>
+/// ClipBridge 单一 exe 入口：按 --role 切换到 receiver / sender 两条完全隔离的初始化路径。
+/// 同一进程只启用一个角色，协议层与剪贴板层由两个角色共享。
+/// </summary>
+/// <author>xiaogui</author>
+/// <since>2026-11-30 09:59:40</since>
+public static class Program
+{
+    /// <summary>程序主入口，解析参数并分发到对应角色；UI 模式从生效存储目录加载持久化配置，并向状态接口注入发送端视角的接收端列表。同步入口确保 [STAThread] 对 WinForms/WebView2 生效。</summary>
+    /// <param name="args">命令行参数。</param>
+    /// <returns>退出码：0 正常，非 0 表示参数或运行错误。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 16:05:35</since>
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        Dictionary<string, string> options = ParseArgs(args);
+        string role = options.GetValueOrDefault("role", "ui");
+
+        switch (role.ToLowerInvariant())
+        {
+            case "receiver":
+            {
+                int port = GetInt(options, "port", 47831);
+                string key = GetRequired(options, "key");
+                string outDir = options.GetValueOrDefault("out-dir", "./inbox");
+                int apiPort = GetInt(options, "api-port", 47832);
+                Directory.CreateDirectory(outDir);
+                ReceiverRole.Run(port, key, outDir, apiPort);
+                return 0;
+            }
+            case "sender":
+            {
+                string host = GetRequired(options, "host");
+                int port = GetInt(options, "port", 47831);
+                string key = GetRequired(options, "key");
+                string mode = options.GetValueOrDefault("mode", "hotkey");
+                if (mode == "test")
+                {
+                    string text = GetRequired(options, "text");
+                    SenderRole.RunTestAsync(host, port, key, text).GetAwaiter().GetResult();
+                    return 0;
+                }
+                string hotkey = options.GetValueOrDefault("hotkey", "Ctrl+Shift+C");
+                string screenshotHotkey = options.GetValueOrDefault("screenshot-hotkey", "Ctrl+Shift+A");
+                SenderRole.RunHotkey(host, port, key, hotkey, screenshotHotkey);
+                return 0;
+            }
+            case "ui":
+            {
+                int apiPort = GetInt(options, "api-port", 47832);
+                int recvPort = GetInt(options, "port", 47831);
+                string key = options.GetValueOrDefault("key", "mysecret123");
+                string targetHost = options.GetValueOrDefault("target-host", "127.0.0.1");
+                string hotkey = options.GetValueOrDefault("hotkey", "Ctrl+Shift+C");
+                string screenshotHotkey = options.GetValueOrDefault("screenshot-hotkey", "Ctrl+Shift+A");
+                using WebAssets assets = new();
+                UiStateStore uiState = new();
+                AppSettings settings = AppSettings.Load(key, targetHost, key, recvPort, hotkey, screenshotHotkey);
+                using ReceiverHost receiver = new(recvPort, () => settings.ReceiverKey);
+                using SenderHost sender = new(settings);
+                using StatusApi api = new(apiPort, assets.WebRoot,
+                    () => receiver.IsRunning,
+                    () => receiver.Start(),
+                    () => receiver.Stop(),
+                    () => sender.IsRunning,
+                    () => sender.Start(),
+                    () => sender.Stop(),
+                    () => new
+                    {
+                        connected = sender.IsConnected,
+                        target = sender.Target,
+                        hotkey = sender.Hotkey,
+                        lastError = sender.LastError
+                    },
+                    () => new[]
+                    {
+                        new
+                        {
+                            receiverId = $"{settings.SenderTargetHost}:{settings.SenderPort}",
+                            host = settings.SenderTargetHost,
+                            port = settings.SenderPort,
+                            connected = sender.IsConnected,
+                            target = sender.Target,
+                            lastError = sender.LastError
+                        }
+                    },
+                    () => new
+                    {
+                        receiverKey = settings.ReceiverKey,
+                        senderHost = settings.SenderTargetHost,
+                        senderKey = settings.SenderKey,
+                        senderPort = settings.SenderPort,
+                        hotkey = settings.Hotkey,
+                        screenshotHotkey = settings.ScreenshotHotkey,
+                        configFile = settings.FilePath
+                    },
+                    (host, newKey) =>
+                    {
+                        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(newKey))
+                            return false;
+                        bool changed = settings.UpdateSender(host, newKey);
+                        if (changed && sender.IsRunning)
+                        {
+                            sender.Stop();
+                            sender.Start();
+                        }
+                        return changed;
+                    },
+                    (hotkeyValue, screenshotValue) =>
+                    {
+                        bool changed = settings.UpdateHotkeys(hotkeyValue, screenshotValue);
+                        if (changed && sender.IsRunning)
+                        {
+                            sender.Stop();
+                            sender.Start();
+                        }
+                        return new
+                        {
+                            ok = true,
+                            changed,
+                            requiresRestart = changed && sender.IsRunning,
+                            config = new
+                            {
+                                receiverKey = settings.ReceiverKey,
+                                senderHost = settings.SenderTargetHost,
+                                senderKey = settings.SenderKey,
+                                senderPort = settings.SenderPort,
+                                hotkey = settings.Hotkey,
+                                screenshotHotkey = settings.ScreenshotHotkey,
+                                configFile = settings.FilePath
+                            }
+                        };
+                    },
+                    () => sender.IsRunning
+                        ? new[] { settings.Hotkey, settings.ScreenshotHotkey }
+                        : [],
+                    () => settings.RegenerateReceiverKey(),
+                    () => settings.GetStorageInfo(),
+                    path =>
+                    {
+                        StorageChangeResult result = settings.ChangeStorageDirectory(path);
+                        bool needRestart = result.RequiresRestart
+                            || (result.ValuesChanged && (receiver.IsRunning || sender.IsRunning));
+                        return new
+                        {
+                            ok = result.Ok,
+                            message = result.Message,
+                            requiresRestart = needRestart,
+                            moved = result.Moved,
+                            backupPath = result.BackupPath,
+                            pointerPersisted = result.PointerPersisted,
+                            valuesChanged = result.ValuesChanged,
+                            storage = settings.GetStorageInfo(),
+                            config = new
+                            {
+                                receiverKey = settings.ReceiverKey,
+                                senderHost = settings.SenderTargetHost,
+                                senderKey = settings.SenderKey,
+                                senderPort = settings.SenderPort,
+                                hotkey = settings.Hotkey,
+                                screenshotHotkey = settings.ScreenshotHotkey,
+                                configFile = settings.FilePath
+                            }
+                        };
+                    },
+                    path =>
+                    {
+                        ProcessStartInfo psi = new("explorer.exe") { UseShellExecute = true };
+                        psi.ArgumentList.Add(path);
+                        Process.Start(psi);
+                    },
+                    path =>
+                    {
+                        string? picked = UiRole.BrowseFolder(path);
+                        return new
+                        {
+                            ok = !string.IsNullOrEmpty(picked),
+                            path = picked ?? string.Empty,
+                            cancelled = string.IsNullOrEmpty(picked)
+                        };
+                    },
+                    () => uiState.Current,
+                    (width, collapsed, closeBehavior) =>
+                    {
+                        if (width != int.MinValue)
+                            uiState.UpdateSidebar(width, collapsed);
+                        if (closeBehavior != int.MinValue)
+                            uiState.UpdateCloseBehavior(closeBehavior);
+                        return new { ok = true, uiState = uiState.Current };
+                    },
+                    () => UiRole.ExitApplication(),
+                    () => UiRole.MinimizeToTray());
+                api.Start();
+                string url = options.GetValueOrDefault("url", $"http://127.0.0.1:{apiPort}/");
+                UiRole.Run(url, stateStore: uiState);
+                return 0;
+            }
+            default:
+                Console.Error.WriteLine($"[main] 未知角色 {role}");
+                PrintUsage();
+                return 1;
+        }
+    }
+
+    /// <summary>把 --key value / --key=value 两种形式统一解析为字典。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:59:44</since>
+    private static Dictionary<string, string> ParseArgs(string[] args)
+    {
+        Dictionary<string, string> result = new(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            if (!arg.StartsWith("--", StringComparison.Ordinal))
+                continue;
+            string name = arg[2..];
+            if (name.Contains('='))
+            {
+                int eq = name.IndexOf('=');
+                result[name[..eq]] = name[(eq + 1)..];
+            }
+            else if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+            {
+                result[name] = args[++i];
+            }
+            else
+            {
+                result[name] = string.Empty;
+            }
+        }
+        return result;
+    }
+
+    /// <summary>读取必填参数，缺失时显式报错。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:59:46</since>
+    private static string GetRequired(Dictionary<string, string> options, string name)
+    {
+        if (!options.TryGetValue(name, out string? value) || string.IsNullOrWhiteSpace(value))
+            throw new ArgumentException($"缺少必填参数 --{name}");
+        return value;
+    }
+
+    /// <summary>读取整数参数，非法时显式报错。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:59:48</since>
+    private static int GetInt(Dictionary<string, string> options, string name, int defaultValue)
+    {
+        if (!options.TryGetValue(name, out string? value) || string.IsNullOrWhiteSpace(value))
+            return defaultValue;
+        if (!int.TryParse(value, out int result))
+            throw new ArgumentException($"参数 --{name} 不是合法整数：{value}");
+        return result;
+    }
+
+    /// <summary>打印命令行用法。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 16:36:18</since>
+    private static void PrintUsage()
+    {
+        Console.Error.WriteLine("""
+            ClipBridge — 跨机剪贴板桥（单一 exe，--role 切换角色）
+
+            用法:
+              clipbridge.exe --role receiver --port 47831 --key <共享密钥> --out-dir ./inbox
+              clipbridge.exe --role sender --host <本机IP> --port 47831 --key <共享密钥> [--hotkey Ctrl+Shift+C] [--screenshot-hotkey Ctrl+Shift+A]
+              clipbridge.exe --role sender --mode test --text "hello" --host 127.0.0.1 --port 47831 --key <共享密钥>
+              clipbridge.exe --role ui [--api-port 47832] [--url http://127.0.0.1:47832/]
+            """);
+    }
+}

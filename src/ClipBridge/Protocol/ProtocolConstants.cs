@@ -1,0 +1,76 @@
+namespace ClipBridge.Protocol;
+
+/// <summary>
+/// 协议常量：帧标识、版本、类型枚举与长度上限。
+/// 帧格式：magic(4) | version(1) | type(1) | typeTag(1) | seq(4) | payloadLength(4) | payload(N) | hmac(32)
+/// </summary>
+/// <author>xiaogui</author>
+/// <since>2026-11-30 09:58:12</since>
+public static class ProtocolConstants
+{
+    /// <summary>帧起始魔数，固定 4 字节。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:58:14</since>
+    public static readonly byte[] Magic = [0x43, 0x4C, 0x50, 0x42]; // "CLPB"
+
+    /// <summary>当前协议版本号。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:58:16</since>
+    public const byte Version = 1;
+
+    /// <summary>帧头固定长度：magic(4)+version(1)+type(1)+typeTag(1)+seq(4)+payloadLength(4)。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:58:18</since>
+    public const int HeaderLength = 15;
+
+    /// <summary>HMAC-SHA256 摘要长度。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:58:20</since>
+    public const int HmacLength = 32;
+
+    /// <summary>单帧 payload 上限（64 KB 减去帧头与摘要的预留空间）。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:58:22</since>
+    public const int MaxPayloadLength = 64 * 1024 - HeaderLength - HmacLength;
+
+    /// <summary>ACK 帧固定长度：magic(4)+version(1)+type(1)+seq(4)+status(1)+hmac(32)。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:58:24</since>
+    public const int AckLength = 43;
+}
+
+/// <summary>载荷类型枚举，新增类型只需追加枚举值并注册处理器。</summary>
+/// <author>xiaogui</author>
+/// <since>2026-11-30 09:58:26</since>
+public enum PayloadType : byte
+{
+    /// <summary>ACK 确认帧。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:58:28</since>
+    Ack = 0,
+
+    /// <summary>纯文本内容。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:58:30</since>
+    Text = 1,
+
+    /// <summary>文件列表。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:58:32</since>
+    File = 2,
+
+    /// <summary>图片。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:58:34</since>
+    Image = 3,
+
+    /// <summary>心跳探活帧，携带发送端标识，接收端据此维护在线列表。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 10:45:10</since>
+    Heartbeat = 4,
+
+    /// <summary>结束帧，标记一次传输的所有分片已发完。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 09:58:36</since>
+    End = 0xFF
+}

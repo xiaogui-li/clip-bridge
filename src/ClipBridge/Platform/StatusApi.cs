@@ -1,0 +1,479 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using ClipBridge.Protocol;
+
+namespace ClipBridge.Platform;
+
+/// <summary>
+/// 轻量状态 API：基于 HttpListener 提供 /api/status 与静态页面，仅监听回环地址。
+/// 不引入 ASP.NET Core，保持单文件体积可控。
+/// </summary>
+/// <author>xiaogui</author>
+/// <since>2026-11-30 16:05:22</since>
+public sealed class StatusApi : IDisposable
+{
+    private readonly HttpListener _listener = new();
+    private readonly string _webRoot;
+    private readonly Func<bool>? _isReceiverRunning;
+    private readonly Func<bool>? _startReceiver;
+    private readonly Action? _stopReceiver;
+    private readonly Func<bool>? _isSenderRunning;
+    private readonly Func<bool>? _startSender;
+    private readonly Action? _stopSender;
+    private readonly Func<object?>? _getSenderInfo;
+    private readonly Func<object?>? _getReceivers;
+    private readonly Func<object?>? _getConfig;
+    private readonly Func<string, string, bool>? _saveSenderConfig;
+    private readonly Func<string, string, object?>? _saveHotkeys;
+    private readonly Func<string[]>? _getOwnHotkeys;
+    private readonly Func<string>? _regenerateReceiverKey;
+    private readonly Func<object?>? _getStorage;
+    private readonly Func<string, object?>? _changeStorage;
+    private readonly Action<string>? _openStorage;
+    private readonly Func<string, object?>? _browseStorage;
+
+    /// <summary>查询界面状态（窗口与侧栏）的委托。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 16:05:23</since>
+    private readonly Func<object?>? _getUiState;
+
+    /// <summary>保存侧栏布局与关闭行为的委托，返回落盘结果。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 16:59:30</since>
+    private readonly Func<int, bool, int, object?>? _saveUiState;
+
+    /// <summary>真正退出应用的委托。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 17:01:12</since>
+    private readonly Action? _exitApp;
+
+    /// <summary>把窗口收起到系统托盘的委托。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 17:01:14</since>
+    private readonly Action? _minimizeToTray;
+    private CancellationTokenSource? _cts;
+    private Task? _worker;
+
+    /// <summary>统一 JSON 序列化选项：属性名转 camelCase，与前端字段命名保持一致。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 12:19:56</since>
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    /// <summary>初始化状态 API。</summary>
+    /// <param name="port">HTTP 端口。</param>
+    /// <param name="webRoot">静态文件根目录（Vue dist）。</param>
+    /// <param name="isReceiverRunning">查询接收端运行状态的委托。</param>
+    /// <param name="startReceiver">启动接收端的委托。</param>
+    /// <param name="stopReceiver">停止接收端的委托。</param>
+    /// <param name="isSenderRunning">查询发送端运行状态的委托。</param>
+    /// <param name="startSender">启动发送端的委托。</param>
+    /// <param name="stopSender">停止发送端的委托。</param>
+    /// <param name="getSenderInfo">查询发送端连接详情的委托。</param>
+    /// <param name="getReceivers">查询本机发送端视角下的接收端列表的委托。</param>
+    /// <param name="getConfig">查询应用配置的委托。</param>
+    /// <param name="saveSenderConfig">保存发送端目标与密钥的委托，返回是否发生变化。</param>
+    /// <param name="saveHotkeys">保存复制与截图热键的委托，返回保存结果。</param>
+    /// <param name="getOwnHotkeys">查询本程序当前已注册热键的委托，用于占用检测时排除自身。</param>
+    /// <param name="regenerateReceiverKey">重新生成接收端密钥的委托，返回新密钥。</param>
+    /// <param name="getStorage">查询当前存储目录状态的委托。</param>
+    /// <param name="changeStorage">切换并迁移存储目录的委托，返回迁移结果。</param>
+    /// <param name="openStorage">在资源管理器中打开指定目录的委托。</param>
+    /// <param name="browseStorage">弹出 Windows 目录选择框的委托，返回选中路径。</param>
+    /// <param name="getUiState">查询界面状态的委托。</param>
+    /// <param name="saveUiState">保存侧栏布局与关闭行为的委托。</param>
+    /// <param name="exitApp">真正退出应用的委托。</param>
+    /// <param name="minimizeToTray">把窗口收起到系统托盘的委托。</param>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 17:01:16</since>
+    public StatusApi(int port, string webRoot, Func<bool>? isReceiverRunning = null,
+        Func<bool>? startReceiver = null, Action? stopReceiver = null,
+        Func<bool>? isSenderRunning = null, Func<bool>? startSender = null,
+        Action? stopSender = null, Func<object?>? getSenderInfo = null,
+        Func<object?>? getReceivers = null, Func<object?>? getConfig = null, Func<string, string, bool>? saveSenderConfig = null,
+        Func<string, string, object?>? saveHotkeys = null, Func<string[]>? getOwnHotkeys = null,
+        Func<string>? regenerateReceiverKey = null, Func<object?>? getStorage = null,
+        Func<string, object?>? changeStorage = null, Action<string>? openStorage = null,
+        Func<string, object?>? browseStorage = null, Func<object?>? getUiState = null,
+        Func<int, bool, int, object?>? saveUiState = null,
+        Action? exitApp = null, Action? minimizeToTray = null)
+    {
+        _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        _webRoot = webRoot;
+        _isReceiverRunning = isReceiverRunning;
+        _startReceiver = startReceiver;
+        _stopReceiver = stopReceiver;
+        _isSenderRunning = isSenderRunning;
+        _startSender = startSender;
+        _stopSender = stopSender;
+        _getSenderInfo = getSenderInfo;
+        _getReceivers = getReceivers;
+        _getConfig = getConfig;
+        _saveSenderConfig = saveSenderConfig;
+        _saveHotkeys = saveHotkeys;
+        _getOwnHotkeys = getOwnHotkeys;
+        _regenerateReceiverKey = regenerateReceiverKey;
+        _getStorage = getStorage;
+        _changeStorage = changeStorage;
+        _openStorage = openStorage;
+        _browseStorage = browseStorage;
+        _getUiState = getUiState;
+        _saveUiState = saveUiState;
+        _exitApp = exitApp;
+        _minimizeToTray = minimizeToTray;
+    }
+
+    /// <summary>启动监听与请求处理循环。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 10:46:18</since>
+    public void Start()
+    {
+        _listener.Start();
+        _cts = new CancellationTokenSource();
+        _worker = Task.Run(() => LoopAsync(_cts.Token));
+        Console.WriteLine($"[api] 状态接口已启动 http://127.0.0.1:{_listener.Prefixes.First().Split(':')[2].TrimEnd('/')}");
+    }
+
+    /// <summary>请求处理循环。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 10:46:20</since>
+    private async Task LoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            HttpListenerContext context;
+            try
+            {
+                context = await _listener.GetContextAsync().WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { break; }
+            catch (HttpListenerException) { break; }
+            _ = Task.Run(() => HandleAsync(context));
+        }
+    }
+
+    /// <summary>处理单个请求：API 返回 JSON，其余返回静态文件；状态接口用单次快照保证计数与列表一致，同时输出接入的发送端列表与发送端视角下的接收端列表，并附带配置、传输统计与存储目录状态；另提供日志预览、打开日志目录、界面状态读写、热键校验/保存与应用退出/收起托盘接口。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 16:59:38</since>
+    private async Task HandleAsync(HttpListenerContext ctx)
+    {
+        try
+        {
+            string path = Uri.UnescapeDataString(ctx.Request.Url?.AbsolutePath ?? "/");
+            if (path == "/api/status")
+            {
+                List<SenderStatus> senders = SenderRegistry.Snapshot();
+                object payload = new
+                {
+                    serverTimeUtc = DateTime.UtcNow,
+                    receiverRunning = _isReceiverRunning?.Invoke() ?? true,
+                    senderRunning = _isSenderRunning?.Invoke() ?? false,
+                    senderInfo = _getSenderInfo?.Invoke(),
+                    onlineCount = senders.Count(s => s.IsOnline),
+                    senders,
+                    receivers = _getReceivers?.Invoke() ?? Array.Empty<object>(),
+                    config = _getConfig?.Invoke(),
+                    stats = TransferStats.Snapshot(),
+                    storage = _getStorage?.Invoke()
+                };
+                await WriteJsonAsync(ctx, payload).ConfigureAwait(false);
+            }
+            else if (path == "/api/receiver/start" && ctx.Request.HttpMethod == "POST")
+            {
+                bool ok = _startReceiver?.Invoke() ?? false;
+                await WriteJsonAsync(ctx, new { ok, receiverRunning = _isReceiverRunning?.Invoke() ?? false }).ConfigureAwait(false);
+            }
+            else if (path == "/api/receiver/stop" && ctx.Request.HttpMethod == "POST")
+            {
+                _stopReceiver?.Invoke();
+                await WriteJsonAsync(ctx, new { ok = true, receiverRunning = false }).ConfigureAwait(false);
+            }
+            else if (path == "/api/sender/start" && ctx.Request.HttpMethod == "POST")
+            {
+                bool ok = _startSender?.Invoke() ?? false;
+                await WriteJsonAsync(ctx, new
+                {
+                    ok,
+                    senderRunning = _isSenderRunning?.Invoke() ?? false,
+                    senderInfo = _getSenderInfo?.Invoke()
+                }).ConfigureAwait(false);
+            }
+            else if (path == "/api/sender/stop" && ctx.Request.HttpMethod == "POST")
+            {
+                _stopSender?.Invoke();
+                await WriteJsonAsync(ctx, new { ok = true, senderRunning = false }).ConfigureAwait(false);
+            }
+            else if (path == "/api/config" && ctx.Request.HttpMethod == "GET")
+            {
+                await WriteJsonAsync(ctx, _getConfig?.Invoke() ?? new { }).ConfigureAwait(false);
+            }
+            else if (path == "/api/config/sender" && ctx.Request.HttpMethod == "POST")
+            {
+                (string host, string key) = await ReadSenderConfigAsync(ctx).ConfigureAwait(false);
+                bool changed = _saveSenderConfig?.Invoke(host, key) ?? false;
+                await WriteJsonAsync(ctx, new
+                {
+                    ok = true,
+                    changed,
+                    config = _getConfig?.Invoke()
+                }).ConfigureAwait(false);
+            }
+            else if (path == "/api/hotkeys/check" && ctx.Request.HttpMethod == "POST")
+            {
+                (string hotkey, string screenshotHotkey) = await ReadHotkeysAsync(ctx).ConfigureAwait(false);
+                string[] own = _getOwnHotkeys?.Invoke() ?? [];
+                HotkeyValidator.Result result = HotkeyValidator.Validate(hotkey, screenshotHotkey, own);
+                await WriteJsonAsync(ctx, new
+                {
+                    ok = result.Ok,
+                    message = result.Message,
+                    conflicts = result.Conflicts
+                }).ConfigureAwait(false);
+            }
+            else if (path == "/api/config/hotkeys" && ctx.Request.HttpMethod == "POST")
+            {
+                (string hotkey, string screenshotHotkey) = await ReadHotkeysAsync(ctx).ConfigureAwait(false);
+                string[] own = _getOwnHotkeys?.Invoke() ?? [];
+                HotkeyValidator.Result check = HotkeyValidator.Validate(hotkey, screenshotHotkey, own);
+                if (!check.Ok)
+                {
+                    await WriteJsonAsync(ctx, new
+                    {
+                        ok = false,
+                        message = check.Message,
+                        conflicts = check.Conflicts,
+                        config = _getConfig?.Invoke()
+                    }).ConfigureAwait(false);
+                }
+                else
+                {
+                    object result = _saveHotkeys?.Invoke(hotkey, screenshotHotkey)
+                        ?? new { ok = false, message = "后端未配置热键保存" };
+                    await WriteJsonAsync(ctx, result).ConfigureAwait(false);
+                }
+            }
+            else if (path == "/api/config/receiver-key/regenerate" && ctx.Request.HttpMethod == "POST")
+            {
+                string newKey = _regenerateReceiverKey?.Invoke() ?? string.Empty;
+                await WriteJsonAsync(ctx, new
+                {
+                    ok = !string.IsNullOrEmpty(newKey),
+                    receiverKey = newKey,
+                    config = _getConfig?.Invoke()
+                }).ConfigureAwait(false);
+            }
+            else if (path == "/api/storage" && ctx.Request.HttpMethod == "GET")
+            {
+                await WriteJsonAsync(ctx, _getStorage?.Invoke() ?? new { }).ConfigureAwait(false);
+            }
+            else if (path == "/api/storage/change" && ctx.Request.HttpMethod == "POST")
+            {
+                string target = await ReadSingleStringAsync(ctx, "path").ConfigureAwait(false);
+                object result = _changeStorage?.Invoke(target) ?? new { ok = false, message = "后端未配置存储目录迁移" };
+                await WriteJsonAsync(ctx, result).ConfigureAwait(false);
+            }
+            else if (path == "/api/storage/open" && ctx.Request.HttpMethod == "POST")
+            {
+                string target = await ReadSingleStringAsync(ctx, "path").ConfigureAwait(false);
+                try
+                {
+                    _openStorage?.Invoke(target);
+                    await WriteJsonAsync(ctx, new { ok = true }).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    await WriteJsonAsync(ctx, new { ok = false, message = ex.Message }).ConfigureAwait(false);
+                }
+            }
+            else if (path == "/api/storage/browse" && ctx.Request.HttpMethod == "POST")
+            {
+                string initial = await ReadSingleStringAsync(ctx, "path").ConfigureAwait(false);
+                object result = _browseStorage?.Invoke(initial) ?? new { ok = false, path = string.Empty, cancelled = true };
+                await WriteJsonAsync(ctx, result).ConfigureAwait(false);
+            }
+            else if (path == "/api/logs" && ctx.Request.HttpMethod == "GET")
+            {
+                string kind = ctx.Request.QueryString["kind"] ?? "receiver";
+                int lines = int.TryParse(ctx.Request.QueryString["lines"], out int parsed) ? parsed : 120;
+                await WriteJsonAsync(ctx, TransferLog.ReadTail(kind, lines)).ConfigureAwait(false);
+            }
+            else if (path == "/api/logs/open" && ctx.Request.HttpMethod == "POST")
+            {
+                string kind = await ReadSingleStringAsync(ctx, "kind").ConfigureAwait(false);
+                string directory = TransferLog.ReadTail(kind, 1).Directory;
+                try
+                {
+                    _openStorage?.Invoke(directory);
+                    await WriteJsonAsync(ctx, new { ok = true, directory }).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    await WriteJsonAsync(ctx, new { ok = false, directory, message = ex.Message }).ConfigureAwait(false);
+                }
+            }
+            else if (path == "/api/ui-state" && ctx.Request.HttpMethod == "GET")
+            {
+                await WriteJsonAsync(ctx, _getUiState?.Invoke() ?? new { }).ConfigureAwait(false);
+            }
+            else if (path == "/api/ui-state" && ctx.Request.HttpMethod == "POST")
+            {
+                (int width, bool collapsed, int closeBehavior) = await ReadUiStateAsync(ctx).ConfigureAwait(false);
+                object result = _saveUiState?.Invoke(width, collapsed, closeBehavior)
+                    ?? new { ok = false, message = "后端未配置界面状态存储" };
+                await WriteJsonAsync(ctx, result).ConfigureAwait(false);
+            }
+            else if (path == "/api/app/exit" && ctx.Request.HttpMethod == "POST")
+            {
+                await WriteJsonAsync(ctx, new { ok = true }).ConfigureAwait(false);
+                // 响应写完后异步退出，避免关闭监听导致客户端收不到应答。
+                _ = Task.Run(() => _exitApp?.Invoke());
+            }
+            else if (path == "/api/app/tray" && ctx.Request.HttpMethod == "POST")
+            {
+                _minimizeToTray?.Invoke();
+                await WriteJsonAsync(ctx, new { ok = true }).ConfigureAwait(false);
+            }
+            else
+            {
+                await ServeStaticAsync(ctx, path).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[api] 请求处理失败：{ex.Message}");
+            ctx.Response.StatusCode = 500;
+        }
+        finally
+        {
+            ctx.Response.Close();
+        }
+    }
+
+    /// <summary>从请求体读取发送端配置（JSON：host / key）。</summary>
+    /// <param name="ctx">HTTP 上下文。</param>
+    /// <returns>目标 IP 与密钥。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 11:21:06</since>
+    private static async Task<(string Host, string Key)> ReadSenderConfigAsync(HttpListenerContext ctx)
+    {
+        using StreamReader reader = new(ctx.Request.InputStream, ctx.Request.ContentEncoding);
+        string body = await reader.ReadToEndAsync().ConfigureAwait(false);
+        using JsonDocument doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+        JsonElement root = doc.RootElement;
+        string host = root.TryGetProperty("host", out JsonElement h) ? h.GetString() ?? string.Empty : string.Empty;
+        string key = root.TryGetProperty("key", out JsonElement k) ? k.GetString() ?? string.Empty : string.Empty;
+        return (host, key);
+    }
+
+    /// <summary>从请求体读取复制与截图热键（JSON：hotkey / screenshotHotkey）。</summary>
+    /// <param name="ctx">HTTP 上下文。</param>
+    /// <returns>复制热键与截图热键。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 16:36:12</since>
+    private static async Task<(string Hotkey, string ScreenshotHotkey)> ReadHotkeysAsync(HttpListenerContext ctx)
+    {
+        using StreamReader reader = new(ctx.Request.InputStream, ctx.Request.ContentEncoding);
+        string body = await reader.ReadToEndAsync().ConfigureAwait(false);
+        using JsonDocument doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+        JsonElement root = doc.RootElement;
+        string hotkey = root.TryGetProperty("hotkey", out JsonElement h) ? h.GetString() ?? string.Empty : string.Empty;
+        string screenshot = root.TryGetProperty("screenshotHotkey", out JsonElement s) ? s.GetString() ?? string.Empty : string.Empty;
+        return (hotkey, screenshot);
+    }
+
+    /// <summary>从请求体读取单个字符串字段（如存储目录路径）。</summary>
+    /// <param name="ctx">HTTP 上下文。</param>
+    /// <param name="name">字段名。</param>
+    /// <returns>字段文本，缺失时为空串。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 14:40:12</since>
+    private static async Task<string> ReadSingleStringAsync(HttpListenerContext ctx, string name)
+    {
+        using StreamReader reader = new(ctx.Request.InputStream, ctx.Request.ContentEncoding);
+        string body = await reader.ReadToEndAsync().ConfigureAwait(false);
+        using JsonDocument doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+        return doc.RootElement.TryGetProperty(name, out JsonElement value) ? value.GetString() ?? string.Empty : string.Empty;
+    }
+
+    /// <summary>从请求体读取界面状态字段（sidebarWidth / sidebarCollapsed / closeBehavior）。</summary>
+    /// <param name="ctx">HTTP 上下文。</param>
+    /// <returns>侧栏宽度、折叠状态与关闭行为；缺失的整数字段返回 int.MinValue。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 16:59:36</since>
+    private static async Task<(int Width, bool Collapsed, int CloseBehavior)> ReadUiStateAsync(HttpListenerContext ctx)
+    {
+        using StreamReader reader = new(ctx.Request.InputStream, ctx.Request.ContentEncoding);
+        string body = await reader.ReadToEndAsync().ConfigureAwait(false);
+        using JsonDocument doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+        JsonElement root = doc.RootElement;
+        int width = root.TryGetProperty("sidebarWidth", out JsonElement w) && w.TryGetInt32(out int parsedWidth)
+            ? parsedWidth
+            : int.MinValue;
+        bool collapsed = root.TryGetProperty("sidebarCollapsed", out JsonElement c)
+            && c.ValueKind == JsonValueKind.True;
+        int closeBehavior = root.TryGetProperty("closeBehavior", out JsonElement b) && b.TryGetInt32(out int parsedBehavior)
+            ? parsedBehavior
+            : int.MinValue;
+        return (width, collapsed, closeBehavior);
+    }
+
+    /// <summary>输出 JSON 响应，属性名统一 camelCase 以匹配前端字段。</summary>
+    /// <param name="ctx">HTTP 上下文。</param>
+    /// <param name="payload">待序列化对象。</param>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 12:20:00</since>
+    private static async Task WriteJsonAsync(HttpListenerContext ctx, object payload)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
+        ctx.Response.ContentType = "application/json; charset=utf-8";
+        ctx.Response.ContentLength64 = bytes.Length;
+        await ctx.Response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
+    }
+
+    /// <summary>提供静态文件，路径限定在 webRoot 内，默认 index.html。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 10:46:24</since>
+    private async Task ServeStaticAsync(HttpListenerContext ctx, string path)
+    {
+        string rel = path.TrimStart('/');
+        if (string.IsNullOrWhiteSpace(rel))
+            rel = "index.html";
+        string full = Path.GetFullPath(Path.Combine(_webRoot, rel));
+        string root = Path.GetFullPath(_webRoot);
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
+        {
+            ctx.Response.StatusCode = 404;
+            byte[] missing = Encoding.UTF8.GetBytes("Not Found");
+            ctx.Response.ContentLength64 = missing.Length;
+            await ctx.Response.OutputStream.WriteAsync(missing).ConfigureAwait(false);
+            return;
+        }
+        string ext = Path.GetExtension(full).ToLowerInvariant();
+        ctx.Response.ContentType = ext switch
+        {
+            ".html" => "text/html; charset=utf-8",
+            ".js" => "application/javascript; charset=utf-8",
+            ".css" => "text/css; charset=utf-8",
+            ".svg" => "image/svg+xml",
+            _ => "application/octet-stream"
+        };
+        byte[] content = await File.ReadAllBytesAsync(full).ConfigureAwait(false);
+        ctx.Response.ContentLength64 = content.Length;
+        await ctx.Response.OutputStream.WriteAsync(content).ConfigureAwait(false);
+    }
+
+    /// <summary>停止监听。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 10:46:26</since>
+    public void Dispose()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _listener.Stop();
+        _listener.Close();
+        try { _worker?.Wait(TimeSpan.FromSeconds(2)); } catch (AggregateException) { }
+    }
+}
