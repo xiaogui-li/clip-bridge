@@ -174,6 +174,8 @@ public static class UiRole
             try
             {
                 await webView.EnsureCoreWebView2Async();
+                // 禁用 Ctrl（含 Ctrl+Shift）+鼠标滚轮缩放页面，避免误操作改变界面布局。
+                webView.CoreWebView2.Settings.IsZoomControlEnabled = false;
                 webView.CoreWebView2.Navigate(url);
             }
             catch (Exception ex)

@@ -5,8 +5,9 @@ using System.Windows.Forms;
 namespace ClipBridge.Platform;
 
 /// <summary>
-/// 微信式屏幕选区覆盖层：全屏显示暗化快照，未按下鼠标时高亮光标所在窗口并随移动实时变化，
-/// 按住左键拖动则以按下点为左上角、松手点为右下角自由框选，松开后弹出工具条。
+/// 微信式屏幕选区覆盖层：全屏显示暗化快照，未按下鼠标时高亮光标所在应用窗口并随移动实时变化，
+/// 单击即确认当前高亮窗口为选区并弹出工具条；按住左键拖动则自由框选，松开后同样弹出工具条。
+/// 选区确认后锁定，移动鼠标不再改变，点"重选"恢复窗口探测。
 /// 工具条提供确定（写入剪贴板）、下载（保存到文件）、重选与取消；Esc 取消。
 /// </summary>
 /// <author>xiaogui</author>
@@ -18,6 +19,9 @@ internal sealed class ScreenCaptureOverlay : Form
     private Point? _dragStart;
     private Rectangle _selection;
     private bool _dragging;
+    private bool _confirmed;
+    private const int ToolbarButtonWidth = 64;
+    private const int ToolbarPadding = 6;
     private readonly Panel _toolbar;
     private readonly Label _sizeLabel;
 
@@ -67,13 +71,14 @@ internal sealed class ScreenCaptureOverlay : Form
         _toolbar = new Panel
         {
             BackColor = Color.FromArgb(15, 23, 42),
-            Size = new Size(232, 40),
+            Size = new Size(ToolbarButtonWidth * 4 + ToolbarPadding * 2, 44),
             Visible = false
         };
-        _toolbar.Controls.Add(MakeButton("确定", Color.FromArgb(56, 189, 248), ConfirmClipboard));
-        _toolbar.Controls.Add(MakeButton("下载", Color.FromArgb(74, 222, 128), DownloadSelection));
-        _toolbar.Controls.Add(MakeButton("重选", Color.FromArgb(148, 163, 184), ResetSelection));
-        _toolbar.Controls.Add(MakeButton("取消", Color.FromArgb(248, 113, 113), CancelCapture));
+        // 微信式按钮顺序：保存（左）→ 确定 → 重选 → 取消（右），确定写剪贴板，保存弹路径框不写剪贴板。
+        _toolbar.Controls.Add(MakeButton("保存", Color.FromArgb(74, 222, 128), DownloadSelection, 0));
+        _toolbar.Controls.Add(MakeButton("确定", Color.FromArgb(56, 189, 248), ConfirmClipboard, 1));
+        _toolbar.Controls.Add(MakeButton("重选", Color.FromArgb(148, 163, 184), ResetSelection, 2));
+        _toolbar.Controls.Add(MakeButton("取消", Color.FromArgb(248, 113, 113), CancelCapture, 3));
         Controls.Add(_toolbar);
 
         // 从后台线程弹出时同样受 Windows 前台锁定影响，显示后强制抢前台并激活。
@@ -89,10 +94,11 @@ internal sealed class ScreenCaptureOverlay : Form
     /// <param name="text">按钮文字。</param>
     /// <param name="color">文字颜色。</param>
     /// <param name="onClick">点击动作。</param>
+    /// <param name="index">按钮在工具条中的序号，用于定位。</param>
     /// <returns>按钮控件。</returns>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 17:49:17</since>
-    private static Button MakeButton(string text, Color color, Action onClick)
+    /// <since>2026-11-30 20:24:10</since>
+    private static Button MakeButton(string text, Color color, Action onClick, int index)
     {
         Button button = new()
         {
@@ -100,7 +106,8 @@ internal sealed class ScreenCaptureOverlay : Form
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(15, 23, 42),
             ForeColor = color,
-            Size = new Size(56, 40),
+            Size = new Size(ToolbarButtonWidth, 44),
+            Location = new Point(ToolbarPadding + index * ToolbarButtonWidth, 0),
             Cursor = Cursors.Hand
         };
         button.FlatAppearance.BorderSize = 0;
@@ -201,18 +208,23 @@ internal sealed class ScreenCaptureOverlay : Form
     /// <since>2026-11-30 17:49:29</since>
     private void UpdateHoverAtCursor()
     {
-        if (_dragging)
+        if (_dragging || _confirmed)
             return;
         Point screen = Cursor.Position;
         Rectangle? window = WindowProbe.FindWindowAt(screen, _ownProcessId);
         if (window is null)
         {
-            _selection = Rectangle.Empty;
+            // 桌面空白处或最大化窗口（其客户区与屏幕同幅）无可用窗口矩形时，回退为整屏选区。
+            _selection = new Rectangle(0, 0, _backdrop.Width, _backdrop.Height);
         }
         else
         {
             _selection = new Rectangle(window.Value.Left - Bounds.Left, window.Value.Top - Bounds.Top,
                 window.Value.Width, window.Value.Height);
+            // 窗口可能带不可见边框而略大于虚拟屏幕，裁剪避免选区越界。
+            _selection = Rectangle.Intersect(_selection, new Rectangle(0, 0, _backdrop.Width, _backdrop.Height));
+            if (_selection.Width < 1 || _selection.Height < 1)
+                _selection = new Rectangle(0, 0, _backdrop.Width, _backdrop.Height);
         }
         _sizeLabel.Visible = false;
         Invalidate();
@@ -226,7 +238,7 @@ internal sealed class ScreenCaptureOverlay : Form
     {
         base.OnPaint(e);
         e.Graphics.DrawImageUnscaled(_backdrop, 0, 0);
-        using (Brush dim = new SolidBrush(Color.FromArgb(80, 0, 0, 0)))
+        using (Brush dim = new SolidBrush(Color.FromArgb(120, 0, 0, 0)))
             e.Graphics.FillRectangle(dim, ClientRectangle);
         if (_selection.Width > 0 && _selection.Height > 0)
         {
@@ -236,19 +248,20 @@ internal sealed class ScreenCaptureOverlay : Form
         }
     }
 
-    /// <summary>按下左键开始自由框选，以按下点为左上角锚点并隐藏工具条。</summary>
+    /// <summary>按下左键：记录锚点准备拖拽；若为确认后再次点击则先解除锁定重新框选。</summary>
     /// <param name="e">鼠标事件参数。</param>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 17:49:33</since>
+    /// <since>2026-11-30 20:18:20</since>
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left) return;
         _toolbar.Visible = false;
         _sizeLabel.Visible = false;
+        _confirmed = false;
+        // 保留当前高亮窗口作为单击确认的候选；仅当真正拖拽时才在 OnMouseMove 覆盖它。
         _dragStart = e.Location;
         _dragging = true;
-        _selection = Rectangle.Empty;
         Invalidate();
     }
 
@@ -265,22 +278,30 @@ internal sealed class ScreenCaptureOverlay : Form
             return;
         }
         Point start = _dragStart.Value;
+        int dx = Math.Abs(e.X - start.X);
+        int dy = Math.Abs(e.Y - start.Y);
+        // 小于阈值视为单击抖动，保留当前高亮窗口选区供单击确认。
+        if (dx < 4 && dy < 4)
+            return;
         int x = Math.Min(start.X, e.X);
         int y = Math.Min(start.Y, e.Y);
-        int width = Math.Abs(e.X - start.X);
-        int height = Math.Abs(e.Y - start.Y);
+        int width = dx;
+        int height = dy;
         _selection = new Rectangle(x, y, width, height);
         _sizeLabel.Text = $"{width} × {height}";
         _sizeLabel.Location = new Point(Math.Clamp(x, 0, ClientSize.Width - 90),
             Math.Clamp(y - 24, 0, ClientSize.Height - 24));
-        _sizeLabel.Visible = width > 4 && height > 4;
+        _sizeLabel.Visible = true;
         Invalidate();
     }
 
-    /// <summary>松开鼠标结束框选，有效选区显示工具条，无效则恢复窗口探测。</summary>
+    /// <summary>
+    /// 松开鼠标：单击（几乎无位移）直接确认当前高亮窗口，拖拽结束则确认自由框选；
+    /// 选区有效时显示工具条并锁定，无效则恢复窗口探测。
+    /// </summary>
     /// <param name="e">鼠标事件参数。</param>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 17:49:37</since>
+    /// <since>2026-11-30 20:18:22</since>
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
@@ -292,12 +313,13 @@ internal sealed class ScreenCaptureOverlay : Form
             UpdateHoverAtCursor();
             return;
         }
-        int barX = Math.Clamp(_selection.X, 4, Math.Max(4, ClientSize.Width - _toolbar.Width - 4));
-        int barY = _selection.Y + _selection.Height + 8;
-        if (barY + _toolbar.Height > ClientSize.Height)
-            barY = Math.Max(4, _selection.Y - _toolbar.Height - 8);
-        _toolbar.Location = new Point(barX, barY);
+        _confirmed = true;
+        // 微信式：工具条固定对齐虚拟屏幕右下角，与选区位置无关。
+        _toolbar.Location = new Point(
+            Math.Max(0, ClientSize.Width - _toolbar.Width - 16),
+            Math.Max(0, ClientSize.Height - _toolbar.Height - 16));
         _toolbar.Visible = true;
+        Invalidate();
     }
 
     /// <summary>清空选区并隐藏工具条，恢复窗口探测，供“重选”使用。</summary>
@@ -308,6 +330,7 @@ internal sealed class ScreenCaptureOverlay : Form
         _selection = Rectangle.Empty;
         _dragStart = null;
         _dragging = false;
+        _confirmed = false;
         _toolbar.Visible = false;
         _sizeLabel.Visible = false;
         UpdateHoverAtCursor();

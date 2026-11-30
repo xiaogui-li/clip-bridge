@@ -43,6 +43,23 @@ public static class WindowProbe
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
+    /// <summary>桌面与任务栏窗口类名：这些窗口覆盖全屏，命中后会把整个屏幕当成选区，需排除。</summary>
+    private static readonly HashSet<string> ShellClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Shell_SoftwareRendering"
+    };
+
+    /// <summary>读取窗口类名。</summary>
+    private static string GetClassNameOf(IntPtr hWnd)
+    {
+        System.Text.StringBuilder buffer = new(256);
+        int length = GetClassName(hWnd, buffer, buffer.Capacity);
+        return length > 0 ? buffer.ToString(0, length) : string.Empty;
+    }
+
     /// <summary>
     /// 查询屏幕坐标点下最上层的可见窗口矩形：按 Z 序从顶到底枚举，跳过自身进程、
     /// 隐藏窗口与过小窗口，命中第一个包含该点的窗口即返回。
@@ -61,6 +78,9 @@ public static class WindowProbe
                 return true;
             GetWindowThreadProcessId(hWnd, out uint pid);
             if (pid == ownProcessId)
+                return true;
+            // 桌面/任务栏窗口几乎覆盖整屏，若被选中会导致选区=全屏、暗化蒙层不可见。
+            if (ShellClasses.Contains(GetClassNameOf(hWnd)))
                 return true;
             if (!GetWindowRect(hWnd, out RECT raw))
                 return true;

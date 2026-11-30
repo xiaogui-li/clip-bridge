@@ -94,9 +94,9 @@ public sealed class ReceiverHost : IDisposable
         }
     }
 
-    /// <summary>处理单个连接：与 ReceiverRole 相同的帧逻辑；空探测连接静默忽略，写入剪贴板后回读校验、累计传输统计并打印内容预览。</summary>
+    /// <summary>处理单个连接：与 ReceiverRole 相同的帧逻辑，同时支持 Text 与 Image 帧写入剪贴板并回读校验；空探测连接静默忽略，累计传输统计并打印内容预览。</summary>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 14:28:36</since>
+    /// <since>2026-11-30 19:52:10</since>
     private static async Task HandleClientAsync(TcpClient client, byte[] keyBytes)
     {
         using (client)
@@ -126,8 +126,9 @@ public sealed class ReceiverHost : IDisposable
                         await SendAck(stream, keyBytes, uint.MaxValue, 0).ConfigureAwait(false);
                         break;
                     }
-                    if (frame.Type != PayloadType.Text)
+                    if (frame.Type != PayloadType.Text && frame.Type != PayloadType.Image)
                     {
+                        Console.Error.WriteLine($"[receiver-host] 暂不支持的类型 {(byte)frame.Type}，丢弃");
                         await SendAck(stream, keyBytes, frame.Sequence, 2).ConfigureAwait(false);
                         continue;
                     }
@@ -138,14 +139,23 @@ public sealed class ReceiverHost : IDisposable
                 if (Fragmenter.IsComplete(pieces, expected, type))
                 {
                     byte[] combined = Fragmenter.Combine(pieces, expected);
-                    string text = Encoding.UTF8.GetString(combined);
-                    ClipBridge.Platform.ClipboardNative.SetText(text);
                     TransferStats.RecordReceive(combined.Length);
-                    string preview = text.Length <= 40
-                        ? text.Replace("\r", "\\r").Replace("\n", "\\n")
-                        : text[..40].Replace("\r", "\\r").Replace("\n", "\\n") + "…";
-                    Console.WriteLine($"[receiver-host] 已写入剪贴板并回读校验通过，字符数 {text.Length}，内容 \"{preview}\"");
-                    TransferLog.Receive($"写入剪贴板成功，字符数 {text.Length}，字节数 {combined.Length}，内容 \"{preview}\"");
+                    if (type == PayloadType.Image)
+                    {
+                        ClipboardNative.SetImage(combined);
+                        Console.WriteLine($"[receiver-host] 已写入图片剪贴板并回读校验通过，{combined.Length} 字节");
+                        TransferLog.Receive($"写入图片剪贴板成功，{combined.Length} 字节");
+                    }
+                    else
+                    {
+                        string text = Encoding.UTF8.GetString(combined);
+                        ClipboardNative.SetText(text);
+                        string preview = text.Length <= 40
+                            ? text.Replace("\r", "\\r").Replace("\n", "\\n")
+                            : text[..40].Replace("\r", "\\r").Replace("\n", "\\n") + "…";
+                        Console.WriteLine($"[receiver-host] 已写入剪贴板并回读校验通过，字符数 {text.Length}，内容 \"{preview}\"");
+                        TransferLog.Receive($"写入剪贴板成功，字符数 {text.Length}，字节数 {combined.Length}，内容 \"{preview}\"");
+                    }
                 }
             }
             catch (EndOfStreamException ex) when (ex.Message.Contains("实际读到 0 字节", StringComparison.Ordinal))
