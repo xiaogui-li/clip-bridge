@@ -1,18 +1,50 @@
-# Build and Release Folders
+# ============================================================
+# ClipBridge - .gitignore
+# ============================================================
+
+# --- Build / publish outputs ---
+[Bb]in/
+[Oo]bj/
 bin-debug/
 bin-release/
-[Oo]bj/
-[Bb]in/
+publish/
+ui/dist/
+clipbridge-package.zip
+*.pdb
+*.cache
 
-# Other files and folders
+# --- Frontend dependencies ---
+ui/node_modules/
+
+# --- Local runtime config and data ---
+clipbridge.settings.json
+inbox/
+logs/
+*.log
+*.bak
+*.tmp
+
+# --- IDE / editor ---
+.idea/
+.vs/
+.vscode/
 .settings/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.swp
+*.swo
 
-# Executables
-*.swf
-*.air
-*.ipa
-*.apk
+# --- OS files ---
+.DS_Store
+Thumbs.db
+Desktop.ini
 
-# Project files, i.e. `.project`, `.actionScriptProperties` and `.flexProperties`
-# should NOT be excluded as they contain compiler settings and other important
-# information for Eclipse / Flash Builder.
+# --- WorkBuddy local workspace data ---
+.workbuddy/
+
+# --- Generated icon preview (regenerate via scripts/make_icon.py) ---
+# README references scripts/clipbridge-icon-preview.png as the app logo, so keep it
+# tracked; only ignore the legacy preview written to the repo root by old scripts.
+/clipbridge-icon-preview.png
