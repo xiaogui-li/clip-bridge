@@ -52,6 +52,11 @@ public sealed class StatusApi : IDisposable
     /// <author>xiaogui</author>
     /// <since>2026-11-30 17:01:14</since>
     private readonly Action? _minimizeToTray;
+
+    /// <summary>唤出已有窗口的委托，供单实例唤醒使用。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 17:21:30</since>
+    private readonly Action? _showApp;
     private CancellationTokenSource? _cts;
     private Task? _worker;
 
@@ -87,8 +92,9 @@ public sealed class StatusApi : IDisposable
     /// <param name="saveUiState">保存侧栏布局与关闭行为的委托。</param>
     /// <param name="exitApp">真正退出应用的委托。</param>
     /// <param name="minimizeToTray">把窗口收起到系统托盘的委托。</param>
+    /// <param name="showApp">唤出已有窗口的委托，供单实例唤醒使用。</param>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 17:01:16</since>
+    /// <since>2026-11-30 17:21:32</since>
     public StatusApi(int port, string webRoot, Func<bool>? isReceiverRunning = null,
         Func<bool>? startReceiver = null, Action? stopReceiver = null,
         Func<bool>? isSenderRunning = null, Func<bool>? startSender = null,
@@ -99,7 +105,7 @@ public sealed class StatusApi : IDisposable
         Func<string, object?>? changeStorage = null, Action<string>? openStorage = null,
         Func<string, object?>? browseStorage = null, Func<object?>? getUiState = null,
         Func<int, bool, int, object?>? saveUiState = null,
-        Action? exitApp = null, Action? minimizeToTray = null)
+        Action? exitApp = null, Action? minimizeToTray = null, Action? showApp = null)
     {
         _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         _webRoot = webRoot;
@@ -124,6 +130,7 @@ public sealed class StatusApi : IDisposable
         _saveUiState = saveUiState;
         _exitApp = exitApp;
         _minimizeToTray = minimizeToTray;
+        _showApp = showApp;
     }
 
     /// <summary>启动监听与请求处理循环。</summary>
@@ -157,7 +164,7 @@ public sealed class StatusApi : IDisposable
 
     /// <summary>处理单个请求：API 返回 JSON，其余返回静态文件；状态接口用单次快照保证计数与列表一致，同时输出接入的发送端列表与发送端视角下的接收端列表，并附带配置、传输统计与存储目录状态；另提供日志预览、打开日志目录、界面状态读写、热键校验/保存与应用退出/收起托盘接口。</summary>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 16:59:38</since>
+    /// <since>2026-11-30 17:21:34</since>
     private async Task HandleAsync(HttpListenerContext ctx)
     {
         try
@@ -334,6 +341,12 @@ public sealed class StatusApi : IDisposable
             else if (path == "/api/app/tray" && ctx.Request.HttpMethod == "POST")
             {
                 _minimizeToTray?.Invoke();
+                await WriteJsonAsync(ctx, new { ok = true }).ConfigureAwait(false);
+            }
+            else if (path == "/api/app/show" && ctx.Request.HttpMethod == "POST")
+            {
+                // 单实例唤醒：把已运行实例的窗口调回前台，供二次启动的进程调用。
+                _showApp?.Invoke();
                 await WriteJsonAsync(ctx, new { ok = true }).ConfigureAwait(false);
             }
             else

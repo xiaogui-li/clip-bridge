@@ -129,7 +129,7 @@ public static class UiRole
     /// <param name="height">无历史几何时的默认高度。</param>
     /// <param name="stateStore">界面状态存储，可为 null。</param>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 17:00:36</since>
+    /// <since>2026-11-30 17:21:02</since>
     private static void RunOnStaThread(string url, int width, int height, UiStateStore? stateStore)
     {
         Application.SetHighDpiMode(HighDpiMode.SystemAware);
@@ -159,7 +159,8 @@ public static class UiRole
         {
             Icon = icon,
             Text = "ClipBridge · 跨机剪贴板桥",
-            Visible = false
+            // 启动即注册到托盘并全程保持可见，退出应用时才由 ExitApplication 隐藏。
+            Visible = true
         };
         ContextMenuStrip trayMenu = new();
         trayMenu.Items.Add("显示窗口", null, (_, _) => ShowFromTray());
@@ -277,11 +278,27 @@ public static class UiRole
         });
     }
 
-    /// <summary>从系统托盘恢复窗口到正常状态并激活。</summary>
+    /// <summary>
+    /// 从系统托盘恢复窗口到正常状态并激活，供托盘菜单、双击图标及单实例唤醒共用。
+    /// 延迟 500ms 唤出，让文件资源管理器等前台窗口的前台锁自然过期后再显示，
+    /// 避免窗口被压在下面；托盘图标全程可见，只在真正退出应用时隐藏。
+    /// </summary>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 17:00:58</since>
+    /// <since>2026-11-30 17:34:02</since>
     public static void ShowFromTray()
     {
+        _ = ShowFromTrayDelayedAsync();
+    }
+
+    /// <summary>
+    /// 延迟唤出窗口并激活，切回 UI 线程执行以免跨线程操作控件。
+    /// </summary>
+    /// <returns>异步任务。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 17:34:04</since>
+    private static async Task ShowFromTrayDelayedAsync()
+    {
+        await Task.Delay(500).ConfigureAwait(false);
         InvokeOnUi(() =>
         {
             if (_window is null || _window.IsDisposed)
@@ -289,8 +306,6 @@ public static class UiRole
             _window.Show();
             _window.WindowState = FormWindowState.Normal;
             _window.Activate();
-            if (_trayIcon is not null)
-                _trayIcon.Visible = false;
         });
     }
 }
