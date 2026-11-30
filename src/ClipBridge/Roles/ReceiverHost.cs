@@ -19,12 +19,30 @@ public sealed class ReceiverHost : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _worker;
     private readonly Func<string> _getKey;
-    private readonly int _port;
+    private int _port;
 
     /// <summary>获取接收端是否正在运行。</summary>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 10:55:02</since>
     public bool IsRunning => _worker is not null && !_worker.IsCompleted;
+
+    /// <summary>获取当前监听端口。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 22:55:18</since>
+    public int Port => _port;
+
+    /// <summary>更新监听端口，运行期间不允许修改，需先 Stop。</summary>
+    /// <param name="port">新监听端口。</param>
+    /// <returns>是否更新成功。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 22:55:20</since>
+    public bool UpdatePort(int port)
+    {
+        if (IsRunning || port < 1 || port > 65535)
+            return false;
+        _port = port;
+        return true;
+    }
 
     /// <summary>初始化接收端宿主。</summary>
     /// <param name="port">监听端口。</param>

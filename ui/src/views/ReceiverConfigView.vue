@@ -8,6 +8,7 @@
  */
 import AppHeader from '../components/AppHeader.vue'
 import ReceiverKeyPanel from '../components/ReceiverKeyPanel.vue'
+import ReceiverPortPanel from '../components/ReceiverPortPanel.vue'
 import ServiceToggle from '../components/ServiceToggle.vue'
 import SenderTable from '../components/SenderTable.vue'
 import StatusControls from '../components/StatusControls.vue'
@@ -49,11 +50,21 @@ function refreshLogs(silent = false) {
         label="接收端服务"
         :running="status.receiverRunning"
         :loading="status.loading"
-        :detail="status.receiverRunning ? '监听 0.0.0.0:47831' : '启动后等待发送端连接'"
+        :detail="status.receiverRunning ? `监听 0.0.0.0:${status.config?.receiverPort || 47831}` : '启动后等待发送端连接'"
         @start="status.startReceiver"
         @stop="status.stopReceiver"
       />
     </section>
+
+    <ReceiverPortPanel
+      :form="status.receiverPortForm"
+      :saving="status.savingReceiverPort"
+      :error="status.receiverPortError"
+      :message="status.receiverPortMessage"
+      :running="status.receiverRunning"
+      :current-port="status.config?.receiverPort || 47831"
+      @save="status.saveReceiverPort"
+    />
 
     <ReceiverKeyPanel
       :secret="status.config?.receiverKey || ''"

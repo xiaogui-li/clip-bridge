@@ -18,6 +18,11 @@ public sealed class AppSettings
     /// <since>2026-11-30 12:20:02</since>
     private const string FileName = "clipbridge.settings.json";
 
+    /// <summary>收发端口默认值：配置留空或非法时统一回退到 47831。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 22:55:00</since>
+    public const int DefaultPort = 47831;
+
     /// <summary>JSON 序列化选项：忽略属性名大小写，兼容历史手工编辑文件。</summary>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 12:20:04</since>
@@ -47,7 +52,12 @@ public sealed class AppSettings
     /// <since>2026-11-30 11:19:52</since>
     public string SenderKey { get; set; }
 
-    /// <summary>获取或设置发送端端口，切换存储目录时允许从新文件重载。</summary>
+    /// <summary>获取或设置接收端监听端口，切换存储目录时允许从新文件重载。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 22:55:02</since>
+    public int ReceiverPort { get; private set; }
+
+    /// <summary>获取或设置发送端目标端口，切换存储目录时允许从新文件重载。</summary>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 14:39:38</since>
     public int SenderPort { get; private set; }
@@ -82,7 +92,12 @@ public sealed class AppSettings
         /// <since>2026-11-30 12:20:14</since>
         public string SenderKey { get; set; } = string.Empty;
 
-        /// <summary>发送端端口。</summary>
+        /// <summary>接收端监听端口。</summary>
+        /// <author>xiaogui</author>
+        /// <since>2026-11-30 22:55:04</since>
+        public int ReceiverPort { get; set; }
+
+        /// <summary>发送端目标端口。</summary>
         /// <author>xiaogui</author>
         /// <since>2026-11-30 12:20:16</since>
         public int SenderPort { get; set; }
@@ -105,14 +120,15 @@ public sealed class AppSettings
     /// <param name="receiverKey">默认接收端密钥。</param>
     /// <param name="senderHost">默认发送端目标 IP。</param>
     /// <param name="senderKey">默认发送端密钥。</param>
-    /// <param name="senderPort">发送端端口。</param>
+    /// <param name="receiverPort">默认接收端监听端口。</param>
+    /// <param name="senderPort">默认发送端目标端口。</param>
     /// <param name="hotkey">默认复制热键文本。</param>
     /// <param name="screenshotHotkey">默认截图热键文本。</param>
     /// <returns>已加载或已初始化的配置实例。</returns>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 16:35:44</since>
-    public static AppSettings Load(string receiverKey, string senderHost, string senderKey, int senderPort,
-        string hotkey, string screenshotHotkey)
+    /// <since>2026-11-30 22:55:06</since>
+    public static AppSettings Load(string receiverKey, string senderHost, string senderKey,
+        int receiverPort, int senderPort, string hotkey, string screenshotHotkey)
     {
         string storageDir = StorageLocator.Resolve();
         string filePath = Path.Combine(storageDir, FileName);
@@ -142,12 +158,23 @@ public sealed class AppSettings
             string.IsNullOrWhiteSpace(file.ReceiverKey) ? receiverKey : file.ReceiverKey,
             string.IsNullOrWhiteSpace(file.SenderHost) ? senderHost : file.SenderHost,
             string.IsNullOrWhiteSpace(file.SenderKey) ? senderKey : file.SenderKey,
-            file.SenderPort > 0 ? file.SenderPort : senderPort,
+            NormalizePort(file.ReceiverPort, receiverPort),
+            NormalizePort(file.SenderPort, senderPort),
             string.IsNullOrWhiteSpace(file.Hotkey) ? hotkey : file.Hotkey,
             string.IsNullOrWhiteSpace(file.ScreenshotHotkey) ? screenshotHotkey : file.ScreenshotHotkey,
             filePath);
 
-        if (!existed)
+        // 旧版配置文件可能缺少新增字段（如 ReceiverPort），加载时用默认值补齐并立即落盘，
+        // 确保存储目录中的文件始终包含当前程序使用的全部配置项。
+        bool needsMigration = existed && (
+            string.IsNullOrWhiteSpace(file.ReceiverKey)
+            || string.IsNullOrWhiteSpace(file.SenderHost)
+            || string.IsNullOrWhiteSpace(file.SenderKey)
+            || file.ReceiverPort < 1 || file.ReceiverPort > 65535
+            || file.SenderPort < 1 || file.SenderPort > 65535
+            || string.IsNullOrWhiteSpace(file.Hotkey)
+            || string.IsNullOrWhiteSpace(file.ScreenshotHotkey));
+        if (!existed || needsMigration)
             settings.Save();
         Console.WriteLine($"[settings] 配置已加载：{filePath}");
         return settings;
@@ -157,14 +184,15 @@ public sealed class AppSettings
     /// <param name="receiverKey">接收端密钥。</param>
     /// <param name="senderHost">发送端目标 IP。</param>
     /// <param name="senderKey">发送端密钥。</param>
-    /// <param name="senderPort">发送端端口。</param>
+    /// <param name="receiverPort">接收端监听端口。</param>
+    /// <param name="senderPort">发送端目标端口。</param>
     /// <param name="hotkey">复制热键文本。</param>
     /// <param name="screenshotHotkey">截图热键文本。</param>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 16:35:46</since>
-    public AppSettings(string receiverKey, string senderHost, string senderKey, int senderPort,
-        string hotkey, string screenshotHotkey)
-        : this(receiverKey, senderHost, senderKey, senderPort, hotkey, screenshotHotkey,
+    /// <since>2026-11-30 22:55:08</since>
+    public AppSettings(string receiverKey, string senderHost, string senderKey,
+        int receiverPort, int senderPort, string hotkey, string screenshotHotkey)
+        : this(receiverKey, senderHost, senderKey, receiverPort, senderPort, hotkey, screenshotHotkey,
             Path.Combine(StorageLocator.DefaultDirectory, FileName))
     {
     }
@@ -173,14 +201,15 @@ public sealed class AppSettings
     /// <param name="receiverKey">接收端密钥。</param>
     /// <param name="senderHost">发送端目标 IP。</param>
     /// <param name="senderKey">发送端密钥。</param>
-    /// <param name="senderPort">发送端端口。</param>
+    /// <param name="receiverPort">接收端监听端口。</param>
+    /// <param name="senderPort">发送端目标端口。</param>
     /// <param name="hotkey">复制热键文本。</param>
     /// <param name="screenshotHotkey">截图热键文本。</param>
     /// <param name="filePath">配置文件完整路径。</param>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 16:35:48</since>
-    private AppSettings(string receiverKey, string senderHost, string senderKey, int senderPort,
-        string hotkey, string screenshotHotkey, string filePath)
+    /// <since>2026-11-30 22:55:10</since>
+    private AppSettings(string receiverKey, string senderHost, string senderKey,
+        int receiverPort, int senderPort, string hotkey, string screenshotHotkey, string filePath)
     {
         ArgumentNullException.ThrowIfNull(receiverKey);
         ArgumentNullException.ThrowIfNull(senderHost);
@@ -191,29 +220,60 @@ public sealed class AppSettings
         ReceiverKey = receiverKey;
         SenderTargetHost = senderHost;
         SenderKey = senderKey;
-        SenderPort = senderPort;
+        ReceiverPort = NormalizePort(receiverPort, DefaultPort);
+        SenderPort = NormalizePort(senderPort, DefaultPort);
         Hotkey = hotkey;
         ScreenshotHotkey = screenshotHotkey;
         FilePath = filePath;
     }
 
+    /// <summary>把端口文本或数值规整到 1~65535，非法时回退到默认值。</summary>
+    /// <param name="port">待规整端口。</param>
+    /// <param name="fallback">回退端口。</param>
+    /// <returns>合法端口。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 22:55:12</since>
+    private static int NormalizePort(int port, int fallback)
+        => port >= 1 && port <= 65535 ? port : (fallback >= 1 && fallback <= 65535 ? fallback : DefaultPort);
+
     /// <summary>
-    /// 更新发送端目标 IP 与密钥，发生变化时立即落盘。
+    /// 更新发送端目标 IP、密钥与端口，发生变化时立即落盘。
     /// </summary>
     /// <param name="host">新目标 IP。</param>
     /// <param name="key">新密钥。</param>
+    /// <param name="port">新目标端口，留空或非法时使用默认值。</param>
     /// <returns>配置是否与更新前不同。</returns>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 12:20:24</since>
-    public bool UpdateSender(string host, string key)
+    /// <since>2026-11-30 22:55:14</since>
+    public bool UpdateSender(string host, string key, int port)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(key);
         host = host.Trim();
+        int normalized = NormalizePort(port, DefaultPort);
         bool changed = !string.Equals(SenderTargetHost, host, StringComparison.Ordinal)
-            || !string.Equals(SenderKey, key, StringComparison.Ordinal);
+            || !string.Equals(SenderKey, key, StringComparison.Ordinal)
+            || SenderPort != normalized;
         SenderTargetHost = host;
         SenderKey = key;
+        SenderPort = normalized;
+        if (changed)
+            Save();
+        return changed;
+    }
+
+    /// <summary>
+    /// 更新接收端监听端口，发生变化时立即落盘。
+    /// </summary>
+    /// <param name="port">新监听端口，留空或非法时使用默认值。</param>
+    /// <returns>配置是否与更新前不同。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 22:55:16</since>
+    public bool UpdateReceiverPort(int port)
+    {
+        int normalized = NormalizePort(port, DefaultPort);
+        bool changed = ReceiverPort != normalized;
+        ReceiverPort = normalized;
         if (changed)
             Save();
         return changed;
@@ -342,6 +402,7 @@ public sealed class AppSettings
         string oldKey = ReceiverKey;
         string oldHost = SenderTargetHost;
         string oldSenderKey = SenderKey;
+        int oldReceiverPort = ReceiverPort;
         int oldPort = SenderPort;
         string oldHotkey = Hotkey;
         string oldScreenshotHotkey = ScreenshotHotkey;
@@ -354,13 +415,15 @@ public sealed class AppSettings
         ReceiverKey = string.IsNullOrWhiteSpace(loaded.ReceiverKey) ? ReceiverKey : loaded.ReceiverKey;
         SenderTargetHost = string.IsNullOrWhiteSpace(loaded.SenderHost) ? SenderTargetHost : loaded.SenderHost;
         SenderKey = string.IsNullOrWhiteSpace(loaded.SenderKey) ? SenderKey : loaded.SenderKey;
-        SenderPort = loaded.SenderPort > 0 ? loaded.SenderPort : SenderPort;
+        ReceiverPort = NormalizePort(loaded.ReceiverPort, ReceiverPort);
+        SenderPort = NormalizePort(loaded.SenderPort, SenderPort);
         Hotkey = string.IsNullOrWhiteSpace(loaded.Hotkey) ? Hotkey : loaded.Hotkey;
         ScreenshotHotkey = string.IsNullOrWhiteSpace(loaded.ScreenshotHotkey) ? ScreenshotHotkey : loaded.ScreenshotHotkey;
 
         bool valuesChanged = !string.Equals(oldKey, ReceiverKey, StringComparison.Ordinal)
             || !string.Equals(oldHost, SenderTargetHost, StringComparison.Ordinal)
             || !string.Equals(oldSenderKey, SenderKey, StringComparison.Ordinal)
+            || oldReceiverPort != ReceiverPort
             || oldPort != SenderPort
             || !string.Equals(oldHotkey, Hotkey, StringComparison.Ordinal)
             || !string.Equals(oldScreenshotHotkey, ScreenshotHotkey, StringComparison.Ordinal);
@@ -449,6 +512,7 @@ public sealed class AppSettings
             ReceiverKey = ReceiverKey,
             SenderHost = SenderTargetHost,
             SenderKey = SenderKey,
+            ReceiverPort = ReceiverPort,
             SenderPort = SenderPort,
             Hotkey = Hotkey,
             ScreenshotHotkey = ScreenshotHotkey

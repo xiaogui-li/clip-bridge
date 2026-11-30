@@ -24,7 +24,8 @@ public sealed class StatusApi : IDisposable
     private readonly Func<object?>? _getSenderInfo;
     private readonly Func<object?>? _getReceivers;
     private readonly Func<object?>? _getConfig;
-    private readonly Func<string, string, bool>? _saveSenderConfig;
+    private readonly Func<string, string, int, bool>? _saveSenderConfig;
+    private readonly Func<int, object?>? _saveReceiverPort;
     private readonly Func<string, string, object?>? _saveHotkeys;
     private readonly Func<string[]>? _getOwnHotkeys;
     private readonly Func<string>? _regenerateReceiverKey;
@@ -80,7 +81,8 @@ public sealed class StatusApi : IDisposable
     /// <param name="getSenderInfo">查询发送端连接详情的委托。</param>
     /// <param name="getReceivers">查询本机发送端视角下的接收端列表的委托。</param>
     /// <param name="getConfig">查询应用配置的委托。</param>
-    /// <param name="saveSenderConfig">保存发送端目标与密钥的委托，返回是否发生变化。</param>
+    /// <param name="saveSenderConfig">保存发送端目标、密钥与端口的委托，返回是否发生变化。</param>
+    /// <param name="saveReceiverPort">保存接收端监听端口的委托，返回保存结果。</param>
     /// <param name="saveHotkeys">保存复制与截图热键的委托，返回保存结果。</param>
     /// <param name="getOwnHotkeys">查询本程序当前已注册热键的委托，用于占用检测时排除自身。</param>
     /// <param name="regenerateReceiverKey">重新生成接收端密钥的委托，返回新密钥。</param>
@@ -99,8 +101,8 @@ public sealed class StatusApi : IDisposable
         Func<bool>? startReceiver = null, Action? stopReceiver = null,
         Func<bool>? isSenderRunning = null, Func<bool>? startSender = null,
         Action? stopSender = null, Func<object?>? getSenderInfo = null,
-        Func<object?>? getReceivers = null, Func<object?>? getConfig = null, Func<string, string, bool>? saveSenderConfig = null,
-        Func<string, string, object?>? saveHotkeys = null, Func<string[]>? getOwnHotkeys = null,
+        Func<object?>? getReceivers = null, Func<object?>? getConfig = null, Func<string, string, int, bool>? saveSenderConfig = null,
+        Func<int, object?>? saveReceiverPort = null, Func<string, string, object?>? saveHotkeys = null, Func<string[]>? getOwnHotkeys = null,
         Func<string>? regenerateReceiverKey = null, Func<object?>? getStorage = null,
         Func<string, object?>? changeStorage = null, Action<string>? openStorage = null,
         Func<string, object?>? browseStorage = null, Func<object?>? getUiState = null,
@@ -119,6 +121,7 @@ public sealed class StatusApi : IDisposable
         _getReceivers = getReceivers;
         _getConfig = getConfig;
         _saveSenderConfig = saveSenderConfig;
+        _saveReceiverPort = saveReceiverPort;
         _saveHotkeys = saveHotkeys;
         _getOwnHotkeys = getOwnHotkeys;
         _regenerateReceiverKey = regenerateReceiverKey;
@@ -184,6 +187,8 @@ public sealed class StatusApi : IDisposable
                     receivers = _getReceivers?.Invoke() ?? Array.Empty<object>(),
                     config = _getConfig?.Invoke(),
                     stats = TransferStats.Snapshot(),
+                    statsFile = TransferStats.FilePath,
+                    trend = TransferStats.SnapshotTrend(),
                     storage = _getStorage?.Invoke()
                 };
                 await WriteJsonAsync(ctx, payload).ConfigureAwait(false);
@@ -219,14 +224,21 @@ public sealed class StatusApi : IDisposable
             }
             else if (path == "/api/config/sender" && ctx.Request.HttpMethod == "POST")
             {
-                (string host, string key) = await ReadSenderConfigAsync(ctx).ConfigureAwait(false);
-                bool changed = _saveSenderConfig?.Invoke(host, key) ?? false;
+                (string host, string key, int port) = await ReadSenderConfigAsync(ctx).ConfigureAwait(false);
+                bool changed = _saveSenderConfig?.Invoke(host, key, port) ?? false;
                 await WriteJsonAsync(ctx, new
                 {
                     ok = true,
                     changed,
                     config = _getConfig?.Invoke()
                 }).ConfigureAwait(false);
+            }
+            else if (path == "/api/config/receiver-port" && ctx.Request.HttpMethod == "POST")
+            {
+                int port = await ReadPortAsync(ctx, "port").ConfigureAwait(false);
+                object result = _saveReceiverPort?.Invoke(port)
+                    ?? new { ok = false, message = "后端未配置接收端口保存" };
+                await WriteJsonAsync(ctx, result).ConfigureAwait(false);
             }
             else if (path == "/api/hotkeys/check" && ctx.Request.HttpMethod == "POST")
             {
@@ -365,12 +377,12 @@ public sealed class StatusApi : IDisposable
         }
     }
 
-    /// <summary>从请求体读取发送端配置（JSON：host / key）。</summary>
+    /// <summary>从请求体读取发送端配置（JSON：host / key / port）。port 留空时返回 0，由配置层回退默认值。</summary>
     /// <param name="ctx">HTTP 上下文。</param>
-    /// <returns>目标 IP 与密钥。</returns>
+    /// <returns>目标 IP、密钥与端口。</returns>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 11:21:06</since>
-    private static async Task<(string Host, string Key)> ReadSenderConfigAsync(HttpListenerContext ctx)
+    /// <since>2026-11-30 22:55:24</since>
+    private static async Task<(string Host, string Key, int Port)> ReadSenderConfigAsync(HttpListenerContext ctx)
     {
         using StreamReader reader = new(ctx.Request.InputStream, ctx.Request.ContentEncoding);
         string body = await reader.ReadToEndAsync().ConfigureAwait(false);
@@ -378,7 +390,15 @@ public sealed class StatusApi : IDisposable
         JsonElement root = doc.RootElement;
         string host = root.TryGetProperty("host", out JsonElement h) ? h.GetString() ?? string.Empty : string.Empty;
         string key = root.TryGetProperty("key", out JsonElement k) ? k.GetString() ?? string.Empty : string.Empty;
-        return (host, key);
+        int port = 0;
+        if (root.TryGetProperty("port", out JsonElement p))
+        {
+            if (p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out int number))
+                port = number;
+            else if (p.ValueKind == JsonValueKind.String && int.TryParse(p.GetString(), out int parsed))
+                port = parsed;
+        }
+        return (host, key, port);
     }
 
     /// <summary>从请求体读取复制与截图热键（JSON：hotkey / screenshotHotkey）。</summary>
@@ -409,6 +429,26 @@ public sealed class StatusApi : IDisposable
         string body = await reader.ReadToEndAsync().ConfigureAwait(false);
         using JsonDocument doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
         return doc.RootElement.TryGetProperty(name, out JsonElement value) ? value.GetString() ?? string.Empty : string.Empty;
+    }
+
+    /// <summary>从请求体读取端口字段，支持数字与字符串两种 JSON 形式；缺失或非法返回 0。</summary>
+    /// <param name="ctx">HTTP 上下文。</param>
+    /// <param name="name">字段名。</param>
+    /// <returns>端口数值。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 22:55:26</since>
+    private static async Task<int> ReadPortAsync(HttpListenerContext ctx, string name)
+    {
+        using StreamReader reader = new(ctx.Request.InputStream, ctx.Request.ContentEncoding);
+        string body = await reader.ReadToEndAsync().ConfigureAwait(false);
+        using JsonDocument doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+        if (!doc.RootElement.TryGetProperty(name, out JsonElement value))
+            return 0;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int number))
+            return number;
+        if (value.ValueKind == JsonValueKind.String && int.TryParse(value.GetString(), out int parsed))
+            return parsed;
+        return 0;
     }
 
     /// <summary>从请求体读取界面状态字段（sidebarWidth / sidebarCollapsed / closeBehavior）。</summary>

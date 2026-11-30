@@ -25,7 +25,7 @@ const interval = computed({
 })
 
 const target = computed(() =>
-  props.status.senderInfo?.target || `${props.status.config?.senderHost || ''}:${props.status.config?.senderPort || ''}`
+  props.status.senderInfo?.target || `${props.status.config?.senderHost || ''}:${props.status.config?.senderPort || 47831}`
 )
 
 /**

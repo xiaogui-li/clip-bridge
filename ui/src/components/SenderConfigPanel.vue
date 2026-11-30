@@ -25,12 +25,16 @@ const valid = computed(() => props.form.host.trim().length > 0 && props.form.key
   <div class="card config-card">
     <div class="head">
       <h2>发送端配置</h2>
-      <span class="hint">填入接收方提供的 IP 与密钥，多个发送方可共用同一密钥</span>
+      <span class="hint">填入接收方提供的 IP、端口与密钥；端口留空默认 47831</span>
     </div>
     <div class="fields">
       <label class="field">
         <span class="label">接收端 IP</span>
         <input v-model="form.host" type="text" placeholder="例如 3.2.25.226" spellcheck="false" />
+      </label>
+      <label class="field">
+        <span class="label">接收端端口（留空默认 47831）</span>
+        <input v-model="form.port" type="text" inputmode="numeric" placeholder="47831" spellcheck="false" />
       </label>
       <label class="field">
         <span class="label">共享密钥（填入接收端密钥）</span>

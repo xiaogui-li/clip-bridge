@@ -22,7 +22,9 @@ export function useStatus() {
     receiveCount: 0, receiveBytes: 0, lastReceiveUtc: null,
     sendCount: 0, sendBytes: 0, lastSendUtc: null
   })
-  const config = ref({ receiverKey: '', senderHost: '', senderKey: '', senderPort: 47831, hotkey: '', screenshotHotkey: '' })
+  // 后端滚动分钟桶快照：最近 120 分钟，每次轮询整体替换。
+  const trend = ref([])
+  const config = ref({ receiverKey: '', senderHost: '', senderKey: '', receiverPort: 47831, senderPort: 47831, hotkey: '', screenshotHotkey: '' })
   const storage = ref({
     directory: '', filePath: '', defaultDirectory: '', custom: false,
     pointerPath: '', pointerExists: false, exists: false, writable: false
@@ -33,10 +35,15 @@ export function useStatus() {
   const storageMessage = ref('')
   const storageError = ref('')
   const requiresRestart = ref(false)
-  const configForm = ref({ host: '', key: '' })
+  const configForm = ref({ host: '', key: '', port: '' })
   const savingConfig = ref(false)
   const configError = ref('')
   const configMessage = ref('')
+  // 接收端监听端口单独配置：留空时按默认值 47831 处理。
+  const receiverPortForm = ref({ port: '' })
+  const savingReceiverPort = ref(false)
+  const receiverPortError = ref('')
+  const receiverPortMessage = ref('')
   const hotkeyForm = ref({ hotkey: '', screenshotHotkey: '' })
   const hotkeyCheck = ref({ ok: true, message: '', conflicts: [] })
   const checkingHotkeys = ref(false)
@@ -55,6 +62,7 @@ export function useStatus() {
   const closeBehaviorError = ref('')
   const closeDialogVisible = ref(false)
   let timer = null
+  let formsInitialized = false
 
   const hasOnline = computed(() => onlineCount.value > 0)
   const newestHeartbeat = computed(() => {
@@ -194,17 +202,23 @@ export function useStatus() {
       senderRunning.value = data.senderRunning ?? false
       senderInfo.value = data.senderInfo || senderInfo.value
       if (data.stats) stats.value = data.stats
+      if (Array.isArray(data.trend)) trend.value = data.trend
       if (data.storage) storage.value = data.storage
       if (data.config) {
         config.value = data.config
-        if (!configForm.value.host) {
-          configForm.value = { host: data.config.senderHost || '', key: data.config.senderKey || '' }
-        }
-        if (!hotkeyForm.value.hotkey && !hotkeyForm.value.screenshotHotkey) {
+        // 只在首次拿到配置时回填表单，避免 5 秒轮询覆盖用户正在输入的端口或密钥。
+        if (!formsInitialized) {
+          configForm.value = {
+            host: data.config.senderHost || '',
+            key: data.config.senderKey || '',
+            port: data.config.senderPort ? String(data.config.senderPort) : ''
+          }
+          receiverPortForm.value = { port: data.config.receiverPort ? String(data.config.receiverPort) : '' }
           hotkeyForm.value = {
             hotkey: data.config.hotkey || '',
             screenshotHotkey: data.config.screenshotHotkey || ''
           }
+          formsInitialized = true
         }
       }
       apiOk.value = true
@@ -251,11 +265,18 @@ export function useStatus() {
       const response = await fetch('/api/config/sender', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ host: configForm.value.host.trim(), key: configForm.value.key })
+        body: JSON.stringify({
+          host: configForm.value.host.trim(),
+          key: configForm.value.key,
+          port: configForm.value.port.trim()
+        })
       })
       if (!response.ok) throw new Error('HTTP ' + response.status)
       const data = await response.json()
-      if (data.config) config.value = data.config
+      if (data.config) {
+        config.value = data.config
+        if (data.config.senderPort) configForm.value.port = String(data.config.senderPort)
+      }
       await fetchStatus()
       const changed = data.changed || false
       if (!changed) configMessage.value = '配置与当前值相同，已确认保存'
@@ -268,6 +289,41 @@ export function useStatus() {
       return false
     } finally {
       savingConfig.value = false
+    }
+  }
+
+  /**
+   * 保存接收端监听端口：留空回退默认 47831，端口变化且接收端运行时后端自动重启。
+   * @returns {Promise<boolean>} 是否保存成功
+   * @author xiaogui
+   * @since 2026-11-30 22:56:02
+   */
+  async function saveReceiverPort() {
+    savingReceiverPort.value = true
+    receiverPortError.value = ''
+    receiverPortMessage.value = ''
+    try {
+      const response = await fetch('/api/config/receiver-port', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ port: receiverPortForm.value.port.trim() })
+      })
+      if (!response.ok) throw new Error('HTTP ' + response.status)
+      const data = await response.json()
+      if (!data.ok) throw new Error(data.message || '保存失败')
+      if (data.config) config.value = data.config
+      if (data.receiverPort) receiverPortForm.value.port = String(data.receiverPort)
+      await fetchStatus()
+      receiverPortMessage.value = data.changed
+        ? (receiverRunning.value ? '端口已保存，接收端已重启并生效' : '端口已保存')
+        : '端口与当前值相同，已确认保存'
+      return true
+    } catch (error) {
+      receiverPortError.value = '保存失败：' + error.message
+      apiOk.value = false
+      return false
+    } finally {
+      savingReceiverPort.value = false
     }
   }
 
@@ -531,8 +587,9 @@ export function useStatus() {
 
   return {
     senders, receivers, onlineCount, apiOk, loaded, loading, lastUpdate, intervalMs,
-    hasOnline, newestHeartbeat, receiverRunning, senderRunning, senderInfo, senderDetail, stats,
+    hasOnline, newestHeartbeat, receiverRunning, senderRunning, senderInfo, senderDetail, stats, trend,
     config, configForm, savingConfig, configError, configMessage,
+    receiverPortForm, savingReceiverPort, receiverPortError, receiverPortMessage, saveReceiverPort,
     hotkeyForm, hotkeyCheck, checkingHotkeys, savingHotkeys, hotkeyMessage, hotkeyError, checkHotkeys, saveHotkeys,
     storage, storagePathInput, browsingStorage, savingStorage, storageMessage, storageError, requiresRestart,
     changeStorageDirectory, openStorageFolder, browseStorageDirectory,
