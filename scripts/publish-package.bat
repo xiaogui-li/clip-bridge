@@ -28,7 +28,7 @@ REM publish\ is the delivery root.
 REM portable\ holds the extracted-ready executable directory.
 REM clipbridge-package.zip is compressed from portable\ and stays under publish\.
 REM installer\ holds the exe and msi installers.
-set APP_VERSION=0.0.1
+set APP_VERSION=0.0.2
 set TARGET_ARCH=x64
 set PUBDIR=%ROOT%\publish
 set APPDIR=%PUBDIR%\portable

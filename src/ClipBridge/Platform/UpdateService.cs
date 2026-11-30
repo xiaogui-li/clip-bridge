@@ -216,6 +216,7 @@ public sealed class UpdateService
     private async Task DownloadAndInstallAsync(UpdateInfo info)
     {
         string? finalPath = null;
+        bool useTemp = false;
         try
         {
             Uri uri = new(info.DownloadUrl, UriKind.Absolute);
@@ -227,12 +228,96 @@ public sealed class UpdateService
             if (extension is not (".exe" or ".msi"))
                 throw new InvalidOperationException("安装包仅支持 exe 或 msi 格式");
 
-            string directory = Path.Combine(Path.GetTempPath(), "ClipBridge", "updates");
-            Directory.CreateDirectory(directory);
-            string fileName = $"clipbridge-{SanitizeVersion(info.LatestVersion)}-{Guid.NewGuid():N}{extension}";
-            finalPath = Path.Combine(directory, fileName);
-            string tempPath = finalPath + ".download";
+            // 正常情况下载到存储目录的 updates 子目录；不可写时回退到系统 TEMP。
+            string storageDir = Path.Combine(StorageLocator.Resolve(), "updates");
+            string tempDir = Path.Combine(Path.GetTempPath(), "ClipBridge", "updates");
+            useTemp = !TryPrepareDirectory(storageDir);
+            string directory = useTemp ? tempDir : storageDir;
 
+            try
+            {
+                finalPath = await DownloadPackageAsync(info, uri, directory, extension).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!useTemp && ex is IOException or UnauthorizedAccessException)
+            {
+                // 存储目录下载失败，清理半成品并切换到 TEMP 重新下载。
+                Console.Error.WriteLine($"[update] 存储目录下载失败，改用 TEMP：{ex.Message}");
+                useTemp = true;
+                directory = tempDir;
+                Directory.CreateDirectory(directory);
+                finalPath = await DownloadPackageAsync(info, uri, directory, extension).ConfigureAwait(false);
+            }
+
+            // 以当前安装包为准，清理该目录内其余安装包（含更高版本与 .download 残留）。
+            PrunePackages(directory, finalPath);
+
+            lock (_gate)
+            {
+                _download.Percent = 100;
+                _download.BytesReceived = _download.TotalBytes;
+                _download.FilePath = finalPath;
+                _download.Source = useTemp ? "temp" : "storage";
+                _download.Phase = "installing";
+            }
+            Install(finalPath, deleteAfterInstall: useTemp);
+        }
+        catch (Exception ex)
+        {
+            lock (_gate)
+            {
+                _download.Phase = "error";
+                _download.Error = ex.Message;
+            }
+            Console.Error.WriteLine($"[update] 下载或安装失败：{ex.Message}");
+            // TEMP 场景：下载或安装失败都要删除安装包，避免残留；
+            // 存储目录场景保留当前包（安装成功后亦保留），只由下载前的清理逻辑裁撤旧包。
+            if (useTemp && finalPath is not null && File.Exists(finalPath))
+                TryDeleteFile(finalPath);
+        }
+    }
+
+    /// <summary>
+    /// 准备下载目录：可创建且可写时返回 true，否则交由调用方回退到 TEMP。
+    /// </summary>
+    /// <param name="directory">目标目录。</param>
+    /// <returns>目录是否可用。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 00:10:00</since>
+    private static bool TryPrepareDirectory(string directory)
+    {
+        try
+        {
+            Directory.CreateDirectory(directory);
+            string probe = Path.Combine(directory, $".clipbridge-probe-{Guid.NewGuid():N}");
+            File.WriteAllText(probe, "ok");
+            File.Delete(probe);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Console.Error.WriteLine($"[update] 存储目录不可用，改用 TEMP：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 下载单个安装包到指定目录，返回落盘后的完整路径；失败时清理半成品。
+    /// </summary>
+    /// <param name="info">更新信息。</param>
+    /// <param name="uri">下载地址。</param>
+    /// <param name="directory">目标目录。</param>
+    /// <param name="extension">安装包扩展名。</param>
+    /// <returns>安装包完整路径。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 00:10:02</since>
+    private async Task<string> DownloadPackageAsync(UpdateInfo info, Uri uri, string directory, string extension)
+    {
+        Directory.CreateDirectory(directory);
+        string fileName = $"clipbridge-{SanitizeVersion(info.LatestVersion)}-{Guid.NewGuid():N}{extension}";
+        string finalPath = Path.Combine(directory, fileName);
+        string tempPath = finalPath + ".download";
+        try
+        {
             long total;
             long received;
             using (HttpRequestMessage request = new(HttpMethod.Get, uri))
@@ -265,29 +350,62 @@ public sealed class UpdateService
             if (total > 0 && received < total)
                 throw new IOException($"下载不完整：{received}/{total} 字节");
             File.Move(tempPath, finalPath, true);
-
-            lock (_gate)
-            {
-                _download.Percent = 100;
-                _download.BytesReceived = received;
-                _download.TotalBytes = total;
-                _download.FilePath = finalPath;
-                _download.Phase = "installing";
-            }
-            Install(finalPath);
+            return finalPath;
         }
-        catch (Exception ex)
+        catch
         {
-            lock (_gate)
+            TryDeleteFile(tempPath);
+            TryDeleteFile(finalPath);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// 只保留当前安装包，删除目录内其余安装包与下载临时文件。
+    /// </summary>
+    /// <param name="directory">安装包目录。</param>
+    /// <param name="keepPath">需要保留的当前安装包。</param>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 00:10:04</since>
+    private static void PrunePackages(string directory, string keepPath)
+    {
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(directory))
             {
-                _download.Phase = "error";
-                _download.Error = ex.Message;
+                if (string.Equals(file, keepPath, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string ext = Path.GetExtension(file);
+                if (string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(ext, ".msi", StringComparison.OrdinalIgnoreCase)
+                    || file.EndsWith(".download", StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDeleteFile(file);
+                }
             }
-            Console.Error.WriteLine($"[update] 下载或安装失败：{ex.Message}");
-            if (finalPath is not null && File.Exists(finalPath))
-            {
-                try { File.Delete(finalPath); } catch (IOException) { }
-            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"[update] 清理旧安装包失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 尽力删除单个文件，忽略失败。
+    /// </summary>
+    /// <param name="path">文件路径。</param>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 00:10:06</since>
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"[update] 删除文件失败：{path} - {ex.Message}");
         }
     }
 
@@ -295,9 +413,10 @@ public sealed class UpdateService
     /// 启动静默安装，并写一个短生命周期脚本等待安装进程退出后重新打开应用。
     /// </summary>
     /// <param name="packagePath">安装包完整路径。</param>
+    /// <param name="deleteAfterInstall">安装后是否删除安装包（TEMP 回退场景下为 true）。</param>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 23:42:22</since>
-    private void Install(string packagePath)
+    private void Install(string packagePath, bool deleteAfterInstall)
     {
         if (string.Equals(Environment.GetEnvironmentVariable(SkipInstallVariable), "1", StringComparison.Ordinal))
         {
@@ -316,7 +435,8 @@ public sealed class UpdateService
             UseShellExecute = true
         }) ?? throw new InvalidOperationException("无法启动安装程序");
 
-        WriteRestartScript(installer.Id, Environment.ProcessId, currentExe);
+        WriteRestartScript(installer.Id, Environment.ProcessId, currentExe,
+            deleteAfterInstall ? packagePath : null);
         _ = Task.Run(() =>
         {
             Thread.Sleep(1200);
@@ -326,21 +446,31 @@ public sealed class UpdateService
 
     /// <summary>
     /// 生成隐藏 PowerShell 脚本：等待安装进程结束后重新启动当前 exe，再删除自身。
+    /// TEMP 回退场景额外在安装结束后删除安装包。
     /// </summary>
     /// <param name="installerPid">安装进程 PID。</param>
     /// <param name="appPid">当前应用进程 PID。</param>
     /// <param name="currentExe">当前 exe 路径。</param>
+    /// <param name="packageToDelete">安装后需删除的安装包路径，无需删除时传 null。</param>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 23:42:24</since>
-    private static void WriteRestartScript(int installerPid, int appPid, string currentExe)
+    private static void WriteRestartScript(int installerPid, int appPid, string currentExe, string? packageToDelete)
     {
         string script = Path.Combine(Path.GetTempPath(), $"clipbridge-restart-{Guid.NewGuid():N}.ps1");
         string escapedExe = currentExe.Replace("'", "''");
-        string content = string.Join(Environment.NewLine,
+        List<string> lines =
+        [
             "$ErrorActionPreference = 'SilentlyContinue'",
-            $"while (@(Get-Process -Id {installerPid},{appPid} -ErrorAction SilentlyContinue).Count -gt 0) {{ Start-Sleep -Milliseconds 700 }}",
-            $"Start-Process -FilePath '{escapedExe}'",
-            "Remove-Item -LiteralPath $PSCommandPath -Force");
+            $"while (@(Get-Process -Id {installerPid},{appPid} -ErrorAction SilentlyContinue).Count -gt 0) {{ Start-Sleep -Milliseconds 700 }}"
+        ];
+        if (!string.IsNullOrWhiteSpace(packageToDelete))
+        {
+            string escapedPackage = packageToDelete.Replace("'", "''");
+            lines.Add($"Remove-Item -LiteralPath '{escapedPackage}' -Force -ErrorAction SilentlyContinue");
+        }
+        lines.Add($"Start-Process -FilePath '{escapedExe}'");
+        lines.Add("Remove-Item -LiteralPath $PSCommandPath -Force");
+        string content = string.Join(Environment.NewLine, lines);
         File.WriteAllText(script, content);
         Process.Start(new ProcessStartInfo
         {
@@ -523,6 +653,7 @@ public sealed class UpdateService
         totalBytes = state.TotalBytes,
         fileName = state.FileName,
         filePath = state.FilePath,
+        source = state.Source,
         error = state.Error
     };
 
@@ -552,6 +683,7 @@ public sealed class UpdateService
         public long TotalBytes { get; set; }
         public string FileName { get; set; } = string.Empty;
         public string FilePath { get; set; } = string.Empty;
+        public string Source { get; set; } = string.Empty;
         public string Error { get; set; } = string.Empty;
     }
 }

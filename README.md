@@ -39,7 +39,7 @@
 
 目标平台：**Windows x64**。exe 自包含 .NET 运行时；界面依赖系统 WebView2 Runtime（Win11 / 新版 Edge 通常已内置）。
 
-版本号采用三段式 `x.y.z`（当前 `0.0.1`），以 `src/ClipBridge/ClipBridge.csproj` 的 `Version` 为唯一来源；`/api/status` 的 `appVersion` 与设置页「当前版本」均读取程序集版本，exe/msi 安装包文件名同步带上版本号。
+版本号采用三段式 `x.y.z`（当前 `0.0.2`），以 `src/ClipBridge/ClipBridge.csproj` 的 `Version` 为唯一来源；`/api/status` 的 `appVersion` 与设置页「当前版本」均读取程序集版本，exe/msi 安装包文件名同步带上版本号。
 
 更新默认检查 [Gitee Releases](https://gitee.com/li-zeye/clip-bridge/releases)：Release 标签需含三段版本号，说明正文按 Markdown 渲染，附件使用 `clipbridge-win-x64-<版本>.exe` 或 `.msi`。可用 `CLIPBRIDGE_UPDATE_URL` 指向兼容的 JSON 接口，`CLIPBRIDGE_UPDATE_SKIP_INSTALL=1` 仅用于验证下载流程。
 
@@ -95,7 +95,9 @@ clip-bridge/
 
 ### 自动更新
 
-每次界面进程启动都会异步检查一次更新；发现新版本时弹出更新窗口，展示 Markdown 更新说明，并提供「立即更新」进度条与「后台下载」。后台下载期间窗口右下角持续显示下载百分比，设置页「检查更新」按钮也会变为实心进度按钮。下载完成后自动静默安装并重新打开应用（exe 使用 `/VERYSILENT`，msi 使用 `/quiet`；安装程序请求管理员权限时按系统 UAC 提示确认）。安装包缓存在系统临时目录 `ClipBridge/updates`。
+每次界面进程启动都会异步检查一次更新；发现新版本时弹出更新窗口，展示 Markdown 更新说明，并提供「立即更新」进度条与「后台下载」。后台下载期间窗口右下角持续显示下载百分比，设置页「检查更新」按钮也会变为实心进度按钮。下载完成后自动静默安装并重新打开应用（exe 使用 `/VERYSILENT`，msi 使用 `/quiet`；安装程序请求管理员权限时按系统 UAC 提示确认）。
+
+安装包优先下载到**存储目录的 `updates/` 子目录**，并在下载新包时清除该目录内其余安装包（含更高版本），始终只保留当前一个；安装成功后该包保留，便于手动重装。存储目录不可写时自动回退到系统临时目录 `%TEMP%\ClipBridge\updates`，该场景在安装进程退出后由重启脚本删除安装包（安装失败同样立即删除），不残留临时文件。进度接口 `/api/update/progress` 的 `source` 字段标明本次来源（`storage` / `temp`）。
 
 手动检查时提示与按钮同排展示；下载更新时按钮显示百分比，更新说明位于按钮下方并带滚动条。检查失败、下载失败与安装阶段均有明确状态提示。
 
