@@ -39,7 +39,7 @@ export function useStatus() {
   })
   // 后端滚动分钟桶快照：最近 120 分钟，每次轮询整体替换。
   const trend = ref([])
-  const config = ref({ receiverKey: '', senderHost: '', senderKey: '', receiverPort: 47831, senderPort: 47831, hotkey: '', screenshotHotkey: '' })
+  const config = ref({ receiverKey: '', senderHost: '', senderKey: '', receiverPort: 47831, senderPort: 47831, hotkey: '', screenshotHotkey: '', pasteHotkey: '' })
   const storage = ref({
     directory: '', filePath: '', defaultDirectory: '', custom: false,
     pointerPath: '', pointerExists: false, exists: false, writable: false
@@ -59,7 +59,13 @@ export function useStatus() {
   const savingReceiverPort = ref(false)
   const receiverPortError = ref('')
   const receiverPortMessage = ref('')
-  const hotkeyForm = ref({ hotkey: '', screenshotHotkey: '' })
+  const hotkeyForm = ref({ hotkey: '', screenshotHotkey: '', pasteHotkey: '' })
+  // 文件标记与增强粘贴进度：标记来自发送端复制文件，进度在本机增强粘贴触发拉取后回填。
+  const fileOffer = ref(null)
+  const fileTransfer = ref({
+    active: false, phase: 'idle', percent: 0, receivedBytes: 0, totalBytes: 0,
+    fileName: '', targetDirectory: '', message: '', error: '', cancelled: false
+  })
   const hotkeyCheck = ref({ ok: true, message: '', conflicts: [] })
   const checkingHotkeys = ref(false)
   const savingHotkeys = ref(false)
@@ -206,6 +212,35 @@ export function useStatus() {
     }
   }
 
+  /** 合并后端文件传输进度快照。 */
+  function applyFileTransfer(data) {
+    fileTransfer.value = {
+      active: !!data.active,
+      phase: data.phase || 'idle',
+      percent: Number(data.percent) || 0,
+      receivedBytes: Number(data.receivedBytes) || 0,
+      totalBytes: Number(data.totalBytes) || 0,
+      fileName: data.fileName || '',
+      targetDirectory: data.targetDirectory || '',
+      message: data.message || '',
+      error: data.error || '',
+      cancelled: !!data.cancelled
+    }
+  }
+
+  /** 取消当前文件传输。 */
+  async function cancelFileTransfer() {
+    try {
+      const response = await fetch('/api/file-transfer/cancel', { method: 'POST' })
+      if (!response.ok) throw new Error('HTTP ' + response.status)
+      await fetchStatus()
+      return true
+    } catch (error) {
+      apiOk.value = false
+      return false
+    }
+  }
+
   async function fetchStatus() {
     loading.value = true
     try {
@@ -223,6 +258,9 @@ export function useStatus() {
       if (data.stats) stats.value = data.stats
       if (Array.isArray(data.trend)) trend.value = data.trend
       if (data.storage) storage.value = data.storage
+      if (data.fileOffer) fileOffer.value = data.fileOffer
+      else fileOffer.value = null
+      if (data.fileTransfer) applyFileTransfer(data.fileTransfer)
       if (data.config) {
         config.value = data.config
         // 只在首次拿到配置时回填表单，避免 5 秒轮询覆盖用户正在输入的端口或密钥。
@@ -235,7 +273,8 @@ export function useStatus() {
           receiverPortForm.value = { port: data.config.receiverPort ? String(data.config.receiverPort) : '' }
           hotkeyForm.value = {
             hotkey: data.config.hotkey || '',
-            screenshotHotkey: data.config.screenshotHotkey || ''
+            screenshotHotkey: data.config.screenshotHotkey || '',
+            pasteHotkey: data.config.pasteHotkey || ''
           }
           formsInitialized = true
         }
@@ -362,7 +401,8 @@ export function useStatus() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           hotkey: hotkeyForm.value.hotkey.trim(),
-          screenshotHotkey: hotkeyForm.value.screenshotHotkey.trim()
+          screenshotHotkey: hotkeyForm.value.screenshotHotkey.trim(),
+          pasteHotkey: (hotkeyForm.value.pasteHotkey || '').trim()
         })
       })
       if (!response.ok) throw new Error('HTTP ' + response.status)
@@ -404,7 +444,8 @@ export function useStatus() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           hotkey: hotkeyForm.value.hotkey.trim(),
-          screenshotHotkey: hotkeyForm.value.screenshotHotkey.trim()
+          screenshotHotkey: hotkeyForm.value.screenshotHotkey.trim(),
+          pasteHotkey: (hotkeyForm.value.pasteHotkey || '').trim()
         })
       })
       if (!response.ok) throw new Error('HTTP ' + response.status)
@@ -777,6 +818,7 @@ export function useStatus() {
     appVersion, installerFileName, updateMessage,
     update, updateProgress, updateOriginLabel, checkForUpdates, startUpdateDownload, hideUpdateDialog, fetchUpdateProgress,
     hasOnline, newestHeartbeat, receiverRunning, senderRunning, senderInfo, senderDetail, stats, trend,
+    fileOffer, fileTransfer, cancelFileTransfer,
     config, configForm, savingConfig, configError, configMessage,
     receiverPortForm, savingReceiverPort, receiverPortError, receiverPortMessage, saveReceiverPort,
     hotkeyForm, hotkeyCheck, checkingHotkeys, savingHotkeys, hotkeyMessage, hotkeyError, checkHotkeys, saveHotkeys,

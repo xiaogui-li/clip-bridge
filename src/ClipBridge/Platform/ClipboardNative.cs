@@ -71,6 +71,12 @@ public static class ClipboardNative
     /// <since>2026-11-30 16:34:54</since>
     private sealed record ImageWork(byte[] Png, TaskCompletionSource<bool> Completion) : ClipboardWork;
 
+    /// <summary>文件列表读取任务：在 STA 线程读取 CF_HDROP 并返回路径数组。</summary>
+    /// <param name="Completion">读取结果完成源。</param>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 02:00:00</since>
+    private sealed record FileListReadWork(TaskCompletionSource<string[]> Completion) : ClipboardWork;
+
     /// <summary>写入任务队列，由后台线程投递、STA 线程消费。</summary>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 12:19:33</since>
@@ -99,6 +105,20 @@ public static class ClipboardNative
     /// <author>xiaogui</author>
     /// <since>2026-11-30 09:59:16</since>
     public static string GetText() => ReadClipboard();
+
+    /// <summary>
+    /// 在 STA 线程读取剪贴板文件拖放列表（CF_HDROP）。复制文件/文件夹时 Windows 放入的是
+    /// 文件列表而非文本，必须走 OLE 剪贴板接口读取；无文件列表时返回空数组。
+    /// </summary>
+    /// <returns>绝对路径数组；剪贴板不含文件列表时为空数组。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 02:00:02</since>
+    public static string[] GetFileDropList()
+    {
+        TaskCompletionSource<string[]> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        WorkQueue.Add(new FileListReadWork(completion));
+        return completion.Task.GetAwaiter().GetResult();
+    }
 
     /// <summary>
     /// 把文本写入剪贴板：调度到 STA 线程，重试并在写入后回读校验，
@@ -165,6 +185,16 @@ public static class ClipboardNative
                         catch (Exception ex)
                         {
                             image.Completion.SetException(ex);
+                        }
+                        break;
+                    case FileListReadWork fileList:
+                        try
+                        {
+                            fileList.Completion.SetResult(ReadFileDropList());
+                        }
+                        catch (Exception ex)
+                        {
+                            fileList.Completion.SetException(ex);
                         }
                         break;
                 }
@@ -283,6 +313,28 @@ public static class ClipboardNative
         finally
         {
             CloseClipboard();
+        }
+    }
+
+    /// <summary>
+    /// 通过 OLE 剪贴板读取 CF_HDROP 文件列表，返回绝对路径数组；剪贴板不含文件列表时返回空数组。
+    /// 必须在 STA 线程（StaLoop）中执行。
+    /// </summary>
+    /// <returns>绝对路径数组。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 02:00:04</since>
+    private static string[] ReadFileDropList()
+    {
+        try
+        {
+            return Clipboard.ContainsFileDropList()
+                ? Clipboard.GetFileDropList().Cast<string>().ToArray()
+                : [];
+        }
+        catch (Exception ex) when (ex is ExternalException or InvalidOperationException or ArgumentException)
+        {
+            Console.Error.WriteLine($"[clipboard] 读取文件列表失败：{ex.Message}");
+            return [];
         }
     }
 

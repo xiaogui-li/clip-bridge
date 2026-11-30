@@ -26,7 +26,10 @@ public sealed class StatusApi : IDisposable
     private readonly Func<object?>? _getConfig;
     private readonly Func<string, string, int, bool>? _saveSenderConfig;
     private readonly Func<int, object?>? _saveReceiverPort;
-    private readonly Func<string, string, object?>? _saveHotkeys;
+    private readonly Func<string, string, string, object?>? _saveHotkeys;
+    private readonly Func<bool>? _cancelFileTransfer;
+    private readonly Func<string[], object>? _sendFileOffer;
+    private readonly Func<string, object>? _pullFiles;
     private readonly Func<string[]>? _getOwnHotkeys;
     private readonly Func<string>? _regenerateReceiverKey;
     private readonly Func<object?>? _getStorage;
@@ -84,7 +87,7 @@ public sealed class StatusApi : IDisposable
     /// <param name="getConfig">查询应用配置的委托。</param>
     /// <param name="saveSenderConfig">保存发送端目标、密钥与端口的委托，返回是否发生变化。</param>
     /// <param name="saveReceiverPort">保存接收端监听端口的委托，返回保存结果。</param>
-    /// <param name="saveHotkeys">保存复制与截图热键的委托，返回保存结果。</param>
+    /// <param name="saveHotkeys">保存复制、截图与增强粘贴热键的委托，返回保存结果。</param>
     /// <param name="getOwnHotkeys">查询本程序当前已注册热键的委托，用于占用检测时排除自身。</param>
     /// <param name="regenerateReceiverKey">重新生成接收端密钥的委托，返回新密钥。</param>
     /// <param name="getStorage">查询当前存储目录状态的委托。</param>
@@ -104,13 +107,14 @@ public sealed class StatusApi : IDisposable
         Func<bool>? isSenderRunning = null, Func<bool>? startSender = null,
         Action? stopSender = null, Func<object?>? getSenderInfo = null,
         Func<object?>? getReceivers = null, Func<object?>? getConfig = null, Func<string, string, int, bool>? saveSenderConfig = null,
-        Func<int, object?>? saveReceiverPort = null, Func<string, string, object?>? saveHotkeys = null, Func<string[]>? getOwnHotkeys = null,
+        Func<int, object?>? saveReceiverPort = null, Func<string, string, string, object?>? saveHotkeys = null, Func<string[]>? getOwnHotkeys = null,
         Func<string>? regenerateReceiverKey = null, Func<object?>? getStorage = null,
         Func<string, object?>? changeStorage = null, Action<string>? openStorage = null,
         Func<string, object?>? browseStorage = null, Func<object?>? getUiState = null,
         Func<int, bool, int, object?>? saveUiState = null,
         Action? exitApp = null, Action? minimizeToTray = null, Action? showApp = null,
-        UpdateService? updateService = null)
+        UpdateService? updateService = null, Func<bool>? cancelFileTransfer = null,
+        Func<string[], object>? sendFileOffer = null, Func<string, object>? pullFiles = null)
     {
         _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         _webRoot = webRoot;
@@ -138,6 +142,9 @@ public sealed class StatusApi : IDisposable
         _minimizeToTray = minimizeToTray;
         _showApp = showApp;
         _updateService = updateService;
+        _cancelFileTransfer = cancelFileTransfer;
+        _sendFileOffer = sendFileOffer;
+        _pullFiles = pullFiles;
     }
 
     /// <summary>启动监听与请求处理循环。</summary>
@@ -195,7 +202,9 @@ public sealed class StatusApi : IDisposable
                     stats = TransferStats.Snapshot(),
                     statsFile = TransferStats.FilePath,
                     trend = TransferStats.SnapshotTrend(),
-                    storage = _getStorage?.Invoke()
+                    storage = _getStorage?.Invoke(),
+                    fileTransfer = FileTransferService.Progress(),
+                    fileOffer = FileTransferService.CurrentOffer()
                 };
                 await WriteJsonAsync(ctx, payload).ConfigureAwait(false);
             }
@@ -248,9 +257,9 @@ public sealed class StatusApi : IDisposable
             }
             else if (path == "/api/hotkeys/check" && ctx.Request.HttpMethod == "POST")
             {
-                (string hotkey, string screenshotHotkey) = await ReadHotkeysAsync(ctx).ConfigureAwait(false);
+                (string hotkey, string screenshotHotkey, string pasteHotkey) = await ReadHotkeysAsync(ctx).ConfigureAwait(false);
                 string[] own = _getOwnHotkeys?.Invoke() ?? [];
-                HotkeyValidator.Result result = HotkeyValidator.Validate(hotkey, screenshotHotkey, own);
+                HotkeyValidator.Result result = HotkeyValidator.ValidateAll(hotkey, screenshotHotkey, pasteHotkey, own);
                 await WriteJsonAsync(ctx, new
                 {
                     ok = result.Ok,
@@ -260,9 +269,9 @@ public sealed class StatusApi : IDisposable
             }
             else if (path == "/api/config/hotkeys" && ctx.Request.HttpMethod == "POST")
             {
-                (string hotkey, string screenshotHotkey) = await ReadHotkeysAsync(ctx).ConfigureAwait(false);
+                (string hotkey, string screenshotHotkey, string pasteHotkey) = await ReadHotkeysAsync(ctx).ConfigureAwait(false);
                 string[] own = _getOwnHotkeys?.Invoke() ?? [];
-                HotkeyValidator.Result check = HotkeyValidator.Validate(hotkey, screenshotHotkey, own);
+                HotkeyValidator.Result check = HotkeyValidator.ValidateAll(hotkey, screenshotHotkey, pasteHotkey, own);
                 if (!check.Ok)
                 {
                     await WriteJsonAsync(ctx, new
@@ -275,7 +284,7 @@ public sealed class StatusApi : IDisposable
                 }
                 else
                 {
-                    object result = _saveHotkeys?.Invoke(hotkey, screenshotHotkey)
+                    object result = _saveHotkeys?.Invoke(hotkey, screenshotHotkey, pasteHotkey)
                         ?? new { ok = false, message = "后端未配置热键保存" };
                     await WriteJsonAsync(ctx, result).ConfigureAwait(false);
                 }
@@ -385,6 +394,33 @@ public sealed class StatusApi : IDisposable
             {
                 await WriteJsonAsync(ctx, _updateService?.Progress() ?? new { phase = "idle", percent = 0 }).ConfigureAwait(false);
             }
+            else if (path == "/api/file-transfer/progress" && ctx.Request.HttpMethod == "GET")
+            {
+                await WriteJsonAsync(ctx, new
+                {
+                    progress = FileTransferService.Progress(),
+                    offer = FileTransferService.CurrentOffer()
+                }).ConfigureAwait(false);
+            }
+            else if (path == "/api/file-transfer/cancel" && ctx.Request.HttpMethod == "POST")
+            {
+                bool cancelled = _cancelFileTransfer?.Invoke() ?? false;
+                await WriteJsonAsync(ctx, new { ok = cancelled }).ConfigureAwait(false);
+            }
+            else if (path == "/api/file-transfer/offer" && ctx.Request.HttpMethod == "POST")
+            {
+                string[] paths = await ReadPathsAsync(ctx).ConfigureAwait(false);
+                object result = _sendFileOffer?.Invoke(paths)
+                    ?? new { ok = false, message = "后端未配置文件标记发送" };
+                await WriteJsonAsync(ctx, result).ConfigureAwait(false);
+            }
+            else if (path == "/api/file-transfer/pull" && ctx.Request.HttpMethod == "POST")
+            {
+                string target = await ReadSingleStringAsync(ctx, "path").ConfigureAwait(false);
+                object result = _pullFiles?.Invoke(target)
+                    ?? new { ok = false, message = "后端未配置文件拉取" };
+                await WriteJsonAsync(ctx, result).ConfigureAwait(false);
+            }
             else if (path == "/api/app/exit" && ctx.Request.HttpMethod == "POST")
             {
                 await WriteJsonAsync(ctx, new { ok = true }).ConfigureAwait(false);
@@ -442,12 +478,12 @@ public sealed class StatusApi : IDisposable
         return (host, key, port);
     }
 
-    /// <summary>从请求体读取复制与截图热键（JSON：hotkey / screenshotHotkey）。</summary>
+    /// <summary>从请求体读取复制、截图与增强粘贴热键（JSON：hotkey / screenshotHotkey / pasteHotkey）。</summary>
     /// <param name="ctx">HTTP 上下文。</param>
-    /// <returns>复制热键与截图热键。</returns>
+    /// <returns>复制热键、截图热键与增强粘贴热键。</returns>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 16:36:12</since>
-    private static async Task<(string Hotkey, string ScreenshotHotkey)> ReadHotkeysAsync(HttpListenerContext ctx)
+    private static async Task<(string Hotkey, string ScreenshotHotkey, string PasteHotkey)> ReadHotkeysAsync(HttpListenerContext ctx)
     {
         using StreamReader reader = new(ctx.Request.InputStream, ctx.Request.ContentEncoding);
         string body = await reader.ReadToEndAsync().ConfigureAwait(false);
@@ -455,7 +491,8 @@ public sealed class StatusApi : IDisposable
         JsonElement root = doc.RootElement;
         string hotkey = root.TryGetProperty("hotkey", out JsonElement h) ? h.GetString() ?? string.Empty : string.Empty;
         string screenshot = root.TryGetProperty("screenshotHotkey", out JsonElement s) ? s.GetString() ?? string.Empty : string.Empty;
-        return (hotkey, screenshot);
+        string paste = root.TryGetProperty("pasteHotkey", out JsonElement p) ? p.GetString() ?? string.Empty : string.Empty;
+        return (hotkey, screenshot, paste);
     }
 
     /// <summary>从请求体读取单个字符串字段（如存储目录路径）。</summary>
@@ -470,6 +507,19 @@ public sealed class StatusApi : IDisposable
         string body = await reader.ReadToEndAsync().ConfigureAwait(false);
         using JsonDocument doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
         return doc.RootElement.TryGetProperty(name, out JsonElement value) ? value.GetString() ?? string.Empty : string.Empty;
+    }
+
+    /// <summary>从请求体读取 paths 字符串数组（JSON：paths）。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 02:06:00</since>
+    private static async Task<string[]> ReadPathsAsync(HttpListenerContext ctx)
+    {
+        using StreamReader reader = new(ctx.Request.InputStream, ctx.Request.ContentEncoding);
+        string body = await reader.ReadToEndAsync().ConfigureAwait(false);
+        using JsonDocument doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+        if (!doc.RootElement.TryGetProperty("paths", out JsonElement value) || value.ValueKind != JsonValueKind.Array)
+            return [];
+        return value.EnumerateArray().Select(x => x.GetString() ?? string.Empty).Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
     }
 
     /// <summary>从请求体读取端口字段，支持数字与字符串两种 JSON 形式；缺失或非法返回 0。</summary>

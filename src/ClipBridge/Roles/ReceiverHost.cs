@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using ClipBridge.Platform;
 using ClipBridge.Protocol;
 
@@ -126,6 +127,7 @@ public sealed class ReceiverHost : IDisposable
                 PayloadType type = PayloadType.Text;
                 int expected = -1;
                 bool finished = false;
+                bool offerOnly = false;
                 while (!finished)
                 {
                     ProtocolFrame frame = await ProtocolFrame.ReadFromAsync(stream, keyBytes).ConfigureAwait(false);
@@ -151,6 +153,32 @@ public sealed class ReceiverHost : IDisposable
                         await PeerUpdateService.ServeRequestAsync(stream, keyBytes, frame).ConfigureAwait(false);
                         return;
                     }
+                    // 文件拉取请求：委托 FileTransferService 在同一连接上流式推送标记对应的文件。
+                    if (frame.Type == PayloadType.FilePullRequest)
+                    {
+                        await FileTransferService.ServePullRequestAsync(stream, keyBytes, frame,
+                            FileTransferService.GetKnownPaths).ConfigureAwait(false);
+                        return;
+                    }
+                    // 文件标记：轻量登记到单一槽，不动剪贴板；发送端与接收端为同一进程，
+                    // 标记帧经此连接送达后等待接收端增强粘贴键触发拉取。
+                    if (frame.Type == PayloadType.FileOffer)
+                    {
+                        try
+                        {
+                            FileOfferPayload offer = JsonSerializer.Deserialize<FileOfferPayload>(frame.Payload)
+                                ?? throw new InvalidDataException("文件标记解析为空");
+                            FileTransferService.AcceptOffer(offer);
+                            offerOnly = true;
+                            await SendAck(stream, keyBytes, frame.Sequence, 0).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.Error.WriteLine($"[receiver-host] 文件标记解析失败：{ex.Message}");
+                            await SendAck(stream, keyBytes, frame.Sequence, 2).ConfigureAwait(false);
+                        }
+                        continue;
+                    }
                     if (frame.Type != PayloadType.Text && frame.Type != PayloadType.Image)
                     {
                         Console.Error.WriteLine($"[receiver-host] 暂不支持的类型 {(byte)frame.Type}，丢弃");
@@ -161,10 +189,14 @@ public sealed class ReceiverHost : IDisposable
                     type = frame.Type;
                     await SendAck(stream, keyBytes, frame.Sequence, 0).ConfigureAwait(false);
                 }
-                if (Fragmenter.IsComplete(pieces, expected, type))
+                // 文件标记是轻量单帧，其后 End 帧只用于结束连接，不走剪贴板重组，
+                // 否则会把刚登记的标记当成空文本写回并清掉。
+                if (!offerOnly && Fragmenter.IsComplete(pieces, expected, type))
                 {
                     byte[] combined = Fragmenter.Combine(pieces, expected);
                     TransferStats.RecordReceive(combined.Length);
+                    // 新文本/图片内容到达：清除文件标记，增强粘贴不再拉旧文件。
+                    FileTransferService.ClearOffer();
                     if (type == PayloadType.Image)
                     {
                         ClipboardNative.SetImage(combined);

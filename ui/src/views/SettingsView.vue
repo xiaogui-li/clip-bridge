@@ -155,7 +155,7 @@ function applyCloseBehavior() {
 
     <section class="card">
       <h2>快捷键</h2>
-      <p class="hint">复制快捷键模拟 Ctrl+C 并把选中文本回传本机（需启动发送端）；截图快捷键弹出微信式选区，确定后把图片放入本机剪贴板，下载则另存为文件，应用开启即可用、无需启动发送端。</p>
+      <p class="hint">复制快捷键模拟 Ctrl+C：选中文本/图片回传本机；选中文件/文件夹只发送轻量标记（需启动发送端）。截图快捷键弹出微信式选区，确定后把图片放入本机剪贴板，下载则另存为文件。增强粘贴快捷键在资源管理器/桌面按下时，若有文件标记则把文件直接拉到当前目录；其他位置或没有标记时退化为普通 Ctrl+V。</p>
       <div class="hotkey-grid">
         <div class="field">
           <span>复制快捷键</span>
@@ -169,6 +169,14 @@ function applyCloseBehavior() {
           <span>截图快捷键</span>
           <HotkeyRecorder
             v-model="status.hotkeyForm.screenshotHotkey"
+            placeholder="点击后按下组合键"
+            @change="onHotkeyInput"
+          />
+        </div>
+        <div class="field">
+          <span>增强粘贴快捷键</span>
+          <HotkeyRecorder
+            v-model="status.hotkeyForm.pasteHotkey"
             placeholder="点击后按下组合键"
             @change="onHotkeyInput"
           />
@@ -187,7 +195,7 @@ function applyCloseBehavior() {
       </p>
       <p v-if="status.hotkeyMessage" class="ok">{{ status.hotkeyMessage }}</p>
       <p v-if="status.hotkeyError" class="error">{{ status.hotkeyError }}</p>
-      <p class="warn-text">点击输入框后直接按下组合键即可录入，Esc 取消录制；支持 Ctrl / Alt / Shift 组合字母或数字键。保存时会自动检查两个快捷键是否重复、是否被系统或其他程序占用；修改后立即生效，无需重启应用。</p>
+      <p class="warn-text">点击输入框后直接按下组合键即可录入，Esc 取消录制；支持 Ctrl / Alt / Shift 组合字母或数字键。保存时会自动检查三个快捷键是否重复、是否被系统或其他程序占用；修改后立即生效，无需重启应用。</p>
     </section>
 
     <section class="card">

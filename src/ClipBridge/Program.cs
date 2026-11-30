@@ -71,12 +71,13 @@ public static class Program
                 string targetHost = options.GetValueOrDefault("target-host", "127.0.0.1");
                 string hotkey = options.GetValueOrDefault("hotkey", "Ctrl+Shift+C");
                 string screenshotHotkey = options.GetValueOrDefault("screenshot-hotkey", "Ctrl+Shift+A");
+                string pasteHotkey = options.GetValueOrDefault("paste-hotkey", "Ctrl+Alt+V");
                 using WebAssets assets = new();
                 UiStateStore uiState = new();
                 // 趋势图分钟桶与累计统计落在存储目录，启动时先加载历史数据。
                 TransferStats.Initialize();
                 AppSettings settings = AppSettings.Load(key, targetHost, key, recvPort, AppSettings.DefaultPort,
-                    hotkey, screenshotHotkey);
+                    hotkey, screenshotHotkey, pasteHotkey);
                 // 统一配置快照：状态、热键保存、存储迁移与端口保存共用，避免遗漏字段。
                 object CurrentConfig() => new
                 {
@@ -87,6 +88,7 @@ public static class Program
                     senderPort = settings.SenderPort,
                     hotkey = settings.Hotkey,
                     screenshotHotkey = settings.ScreenshotHotkey,
+                    pasteHotkey = settings.PasteHotkey,
                     configFile = settings.FilePath
                 };
                 using ReceiverHost receiver = new(settings.ReceiverPort, () => settings.ReceiverKey);
@@ -94,6 +96,10 @@ public static class Program
                 // 本地截图服务与发送端解耦：UI 进程启动即常驻，截图写入本机剪贴板或另存文件。
                 using LocalScreenshotService screenshot = new(settings);
                 screenshot.Start();
+                // 增强粘贴服务：UI 进程启动即常驻，资源管理器/桌面有文件标记时按需拉取，否则普通粘贴。
+                // 回连来源端使用本端发送端密钥（两端默认密钥一致，与互联升级相同约定）。
+                using EnhancedPasteHost pasteHost = new(settings.PasteHotkey, () => settings.SenderKey);
+                pasteHost.Start();
                 // 每次界面进程启动即异步检查更新；结果缓存在服务中，页面启动后读取并按需弹窗。
                 // 互联升级回连对端接收端时使用本端发送端密钥（两端默认密钥一致）。
                 UpdateService updateService = new(() => UiRole.ExitApplication(), () => settings.SenderKey);
@@ -192,11 +198,11 @@ public static class Program
                             config = CurrentConfig()
                         };
                     },
-                    (hotkeyValue, screenshotValue) =>
+                    (hotkeyValue, screenshotValue, pasteValue) =>
                     {
                         string oldCopy = settings.Hotkey;
                         string oldShot = settings.ScreenshotHotkey;
-                        bool changed = settings.UpdateHotkeys(hotkeyValue, screenshotValue);
+                        bool changed = settings.UpdateHotkeys(hotkeyValue, screenshotValue, pasteValue);
                         bool copyChanged = changed && !string.Equals(oldCopy, settings.Hotkey, StringComparison.OrdinalIgnoreCase);
                         bool shotChanged = changed && !string.Equals(oldShot, settings.ScreenshotHotkey, StringComparison.OrdinalIgnoreCase);
                         if (copyChanged && sender.IsRunning)
@@ -209,6 +215,7 @@ public static class Program
                             screenshot.Stop();
                             screenshot.Start();
                         }
+                        if (changed) pasteHost.UpdateHotkey(settings.PasteHotkey);
                         return new
                         {
                             ok = true,
@@ -220,7 +227,7 @@ public static class Program
                                     // 截图服务常驻，其热键始终算作自身已注册；复制热键仅发送端运行时计入。
                                     () =>
                                     {
-                                        List<string> own = [settings.ScreenshotHotkey];
+                                        List<string> own = [settings.ScreenshotHotkey, settings.PasteHotkey];
                                         if (sender.IsRunning)
                                             own.Add(settings.Hotkey);
                                         return own.ToArray();
@@ -275,7 +282,32 @@ public static class Program
                     () => UiRole.ExitApplication(),
                     () => UiRole.MinimizeToTray(),
                     () => UiRole.ShowFromTray(),
-                    updateService);
+                    updateService,
+                    () => FileTransferService.Cancel(),
+                    paths =>
+                    {
+                        try
+                        {
+                            string sid = $"{Environment.MachineName}-{Environment.ProcessId}";
+                            FileTransferService.SendOfferAsync(settings.SenderTargetHost, settings.SenderPort,
+                                settings.SenderKey, paths, sid).GetAwaiter().GetResult();
+                            return new { ok = true, paths = paths.Length };
+                        }
+                        catch (Exception ex) { return new { ok = false, message = ex.Message }; }
+                    },
+                    target =>
+                    {
+                        FileTransferService.PullOutcome outcome =
+                            FileTransferService.PullAsync(target, () => settings.SenderKey).GetAwaiter().GetResult();
+                        return new
+                        {
+                            ok = outcome.Ok,
+                            cancelled = outcome.Cancelled,
+                            verifiedFiles = outcome.VerifiedFiles,
+                            targetDirectory = outcome.TargetDirectory,
+                            message = outcome.Message
+                        };
+                    });
                 api.Start();
                 string url = options.GetValueOrDefault("url", $"http://127.0.0.1:{apiPort}/");
                 // 托盘菜单快捷开关直接复用 UI 内嵌的收发服务与截图服务，避免走 HTTP 绕行。

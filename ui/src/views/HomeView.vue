@@ -85,7 +85,7 @@ const receiverPort = computed(() => props.status.config?.receiverPort || 47831)
           <span class="hero-status"><span class="pulse"></span>{{ overall.text }}</span>
         </div>
         <h1 class="hero-title">运行总览</h1>
-        <p class="hero-sub">本机承担接收端，云桌面运行发送端；热键触发后文本经 TCP 回写至本机剪贴板。</p>
+        <p class="hero-sub">本机承担接收端，云桌面运行发送端；文本/图片回写本机剪贴板，文件/文件夹先标记、再在本机增强粘贴到当前目录。</p>
         <div class="hero-metrics">
           <div class="hero-metric">
             <span>在线发送端</span>
@@ -105,6 +105,29 @@ const receiverPort = computed(() => props.status.config?.receiverPort || 47831)
           </div>
         </div>
       </div>
+    </section>
+
+    <section v-if="status.fileOffer || status.fileTransfer?.active || status.fileTransfer?.phase === 'done' || status.fileTransfer?.phase === 'error' || status.fileTransfer?.phase === 'cancelled'" class="section">
+      <div class="section-head">
+        <h2>文件标记与增强粘贴</h2>
+        <button v-if="status.fileTransfer?.active" type="button" class="cancel-btn" @click="status.cancelFileTransfer">取消传输</button>
+      </div>
+      <article class="card file-card">
+        <div class="file-head">
+          <span class="file-tag">当前标记</span>
+          <span v-if="status.fileOffer" class="file-offer">{{ status.fileOffer.machineName }} · {{ status.fileOffer.fileCount }} 个文件 · {{ formatBytes(status.fileOffer.totalBytes) }}</span>
+          <span v-else class="file-offer muted">无文件标记（复制文本/图片会清除标记）</span>
+        </div>
+        <div v-if="status.fileTransfer?.active || status.fileTransfer?.phase === 'done' || status.fileTransfer?.phase === 'error' || status.fileTransfer?.phase === 'cancelled'" class="file-progress">
+          <div class="progress-line"><div class="progress-fill" :style="{ width: (status.fileTransfer.percent || 0) + '%' }"></div></div>
+          <div class="progress-meta">
+            <span>{{ status.fileTransfer.message || status.fileTransfer.phase }} {{ status.fileTransfer.percent }}%</span>
+            <span v-if="status.fileTransfer.fileName">{{ status.fileTransfer.fileName }}</span>
+            <span v-if="status.fileTransfer.targetDirectory">{{ status.fileTransfer.targetDirectory }}</span>
+          </div>
+        </div>
+        <p class="file-hint">在资源管理器或桌面按增强粘贴快捷键（设置页可改），文件直接拉到当前目录；其他位置或没有标记时按普通 Ctrl+V 粘贴。</p>
+      </article>
     </section>
 
     <section class="section">
@@ -256,6 +279,18 @@ const receiverPort = computed(() => props.status.config?.receiverPort || 47831)
 .hero-metric strong { font-family: var(--font-head); font-size: 24px; font-weight: 500; color: var(--color-foreground); }
 .hero-metric small { font-size: 13px; color: var(--color-muted-foreground); font-weight: 400; }
 .section { margin-bottom: var(--space-lg); }
+.cancel-btn { background: transparent; border: 1px solid #F8717166; color: #F87171; border-radius: 8px; padding: 6px 12px; font-size: 12px; }
+.cancel-btn:hover { border-color: #F87171; }
+.file-card { padding: var(--space-lg); }
+.file-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.file-tag { font-family: var(--font-head); font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #7C3AED22; color: #C4B5FD; border: 1px solid #7C3AED55; }
+.file-offer { font-family: var(--font-head); font-size: 12px; color: var(--color-foreground); }
+.file-offer.muted { color: var(--color-muted-foreground); }
+.file-progress { margin-top: 14px; }
+.progress-line { height: 7px; border-radius: 999px; background: #1E293B; overflow: hidden; }
+.progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #7C3AED, #A78BFA); transition: width 300ms ease; }
+.progress-meta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; font-size: 11px; color: var(--color-muted-foreground); }
+.file-hint { margin-top: 12px; font-size: 12px; color: var(--color-muted-foreground); }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .section-head h2 { margin: 0; }
 .section-note { font-size: 12px; color: var(--color-muted-foreground); font-family: var(--font-head); }

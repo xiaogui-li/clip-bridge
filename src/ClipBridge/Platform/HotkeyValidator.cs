@@ -69,6 +69,55 @@ public static class HotkeyValidator
         return new Result(false, string.Join("；", messages), conflicts.ToArray());
     }
 
+    /// <summary>
+    /// 校验复制、截图与增强粘贴三个热键：格式、两两互冲与系统占用，并给出可读提示。
+    /// </summary>
+    /// <param name="hotkey">复制热键。</param>
+    /// <param name="screenshotHotkey">截图热键。</param>
+    /// <param name="pasteHotkey">增强粘贴热键。</param>
+    /// <param name="ownHotkeys">当前程序自身已注册、检测占用时应忽略的热键集合。</param>
+    /// <returns>校验结果。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 02:05:20</since>
+    public static Result ValidateAll(string hotkey, string screenshotHotkey, string pasteHotkey,
+        IReadOnlyCollection<string>? ownHotkeys = null)
+    {
+        List<string> conflicts = [];
+        if (!TryParse(hotkey, out uint copyMods, out uint copyVk))
+            conflicts.Add("format-copy");
+        if (!TryParse(screenshotHotkey, out uint shotMods, out uint shotVk))
+            conflicts.Add("format-screenshot");
+        if (!TryParse(pasteHotkey, out uint pasteMods, out uint pasteVk))
+            conflicts.Add("format-paste");
+        if (conflicts.Count > 0)
+            return new Result(false, "热键格式不正确，请使用形如 Ctrl+Shift+C 的组合键", conflicts.ToArray());
+
+        bool dupCopyShot = copyMods == shotMods && copyVk == shotVk;
+        bool dupCopyPaste = copyMods == pasteMods && copyVk == pasteVk;
+        bool dupShotPaste = shotMods == pasteMods && shotVk == pasteVk;
+        if (dupCopyShot || dupCopyPaste || dupShotPaste) conflicts.Add("duplicate");
+
+        HashSet<string> owned = ownHotkeys is null
+            ? []
+            : new HashSet<string>(ownHotkeys, StringComparer.OrdinalIgnoreCase);
+        bool copyFree = owned.Contains(hotkey.Trim()) || IsFree(copyMods, copyVk, 0x7A01);
+        bool shotFree = owned.Contains(screenshotHotkey.Trim()) || IsFree(shotMods, shotVk, 0x7A02);
+        bool pasteFree = owned.Contains(pasteHotkey.Trim()) || IsFree(pasteMods, pasteVk, 0x7A04);
+        if (!copyFree) conflicts.Add("occupied-copy");
+        if (!shotFree) conflicts.Add("occupied-screenshot");
+        if (!pasteFree) conflicts.Add("occupied-paste");
+
+        if (conflicts.Count == 0)
+            return new Result(true, "快捷键可用，无冲突", []);
+
+        List<string> messages = [];
+        if (conflicts.Contains("duplicate")) messages.Add("复制、截图与增强粘贴热键不能相同");
+        if (!copyFree) messages.Add("复制热键已被系统或其他程序占用");
+        if (!shotFree) messages.Add("截图热键已被系统或其他程序占用");
+        if (!pasteFree) messages.Add("增强粘贴热键已被系统或其他程序占用");
+        return new Result(false, string.Join("；", messages), conflicts.ToArray());
+    }
+
     /// <summary>仅校验热键自身是否被占用，用于单键输入检查。</summary>
     /// <param name="hotkey">热键文本。</param>
     /// <returns>校验结果。</returns>

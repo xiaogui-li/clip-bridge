@@ -138,15 +138,23 @@ public sealed class SenderHost : IDisposable
                             Console.WriteLine(clipboardChanged
                                 ? "[sender-host] 已模拟 Ctrl+C 复制选中内容"
                                 : "[sender-host] 模拟复制后剪贴板未变化（可能无选中内容），发送当前剪贴板内容");
-                            string text = ClipboardNative.GetText();
-                            if (string.IsNullOrEmpty(text))
+                            string[] files = ClipboardNative.GetFileDropList();
+                            if (files.Length > 0)
                             {
-                                Console.WriteLine("[sender-host] 剪贴板为空，跳过");
-                                TransferLog.Send("热键触发但剪贴板为空，已跳过");
+                                FileTransferService.SendOfferAsync(_host, _port, _key, files, senderId).GetAwaiter().GetResult();
                             }
                             else
                             {
-                                SenderRole.SendAsync(_host, _port, _key, text).GetAwaiter().GetResult();
+                                string text = ClipboardNative.GetText();
+                                if (string.IsNullOrEmpty(text))
+                                {
+                                    Console.WriteLine("[sender-host] 剪贴板为空，跳过");
+                                    TransferLog.Send("热键触发但剪贴板为空，已跳过");
+                                }
+                                else
+                                {
+                                    SenderRole.SendAsync(_host, _port, _key, text).GetAwaiter().GetResult();
+                                }
                             }
                         }
                         catch (Exception ex)

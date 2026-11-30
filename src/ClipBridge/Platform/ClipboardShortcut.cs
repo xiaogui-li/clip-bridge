@@ -14,6 +14,7 @@ public static class ClipboardShortcut
 {
     private const int VK_CONTROL = 0x11;
     private const int VK_C = 0x43;
+    private const int VK_V = 0x56;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const int WaitTimeoutMs = 700;
 
@@ -76,6 +77,30 @@ public static class ClipboardShortcut
             }
         }
         clipboardChanged = false;
+    }
+
+    /// <summary>
+    /// 向当前前台窗口发送 Ctrl+V，实现增强粘贴键在无文件标记或前台非资源管理器/桌面时的
+    /// 普通粘贴退化：把系统剪贴板里的文本/图片按目标应用原生方式粘贴。
+    /// </summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 02:00:10</since>
+    public static void PasteSelection()
+    {
+        bool ctrlAlreadyDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        try
+        {
+            if (!ctrlAlreadyDown)
+                KeyDown(VK_CONTROL);
+            KeyDown(VK_V);
+            Thread.Sleep(40);
+            KeyUp(VK_V);
+        }
+        finally
+        {
+            if (!ctrlAlreadyDown)
+                KeyUp(VK_CONTROL);
+        }
     }
 
     /// <summary>发送按键按下事件。</summary>

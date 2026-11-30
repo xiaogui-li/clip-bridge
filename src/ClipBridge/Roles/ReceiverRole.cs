@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using ClipBridge.Platform;
 using ClipBridge.Protocol;
 
@@ -68,6 +69,7 @@ public static class ReceiverRole
                 PayloadType currentType = PayloadType.Text;
                 int expectedCount = -1;
                 bool finished = false;
+                bool offerOnly = false;
 
                 while (!finished)
                 {
@@ -97,6 +99,34 @@ public static class ReceiverRole
                         continue;
                     }
 
+                    if (frame.Type == PayloadType.PeerUpdateRequest)
+                    {
+                        await PeerUpdateService.ServeRequestAsync(stream, keyBytes, frame).ConfigureAwait(false);
+                        return;
+                    }
+                    if (frame.Type == PayloadType.FilePullRequest)
+                    {
+                        await FileTransferService.ServePullRequestAsync(stream, keyBytes, frame,
+                            FileTransferService.GetKnownPaths).ConfigureAwait(false);
+                        return;
+                    }
+                    if (frame.Type == PayloadType.FileOffer)
+                    {
+                        try
+                        {
+                            FileOfferPayload offer = JsonSerializer.Deserialize<FileOfferPayload>(frame.Payload)
+                                ?? throw new InvalidDataException("文件标记解析为空");
+                            FileTransferService.AcceptOffer(offer);
+                            offerOnly = true;
+                            await SendAckAsync(stream, keyBytes, frame.Sequence, 0).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.Error.WriteLine($"[receiver] 文件标记解析失败：{ex.Message}");
+                            await SendAckAsync(stream, keyBytes, frame.Sequence, 2).ConfigureAwait(false);
+                        }
+                        continue;
+                    }
                     if (frame.Type != PayloadType.Text && frame.Type != PayloadType.Image)
                     {
                         Console.Error.WriteLine($"[receiver] 暂不支持的类型 {(byte)frame.Type}，丢弃");
@@ -110,6 +140,7 @@ public static class ReceiverRole
                     await SendAckAsync(stream, keyBytes, frame.Sequence, 0).ConfigureAwait(false);
                 }
 
+                if (offerOnly) return;
                 if (!Fragmenter.IsComplete(pieces, expectedCount, currentType))
                 {
                     Console.Error.WriteLine($"[receiver] 分片不完整：期望 {expectedCount} 片，实收 {pieces.Count} 片，拒绝写入");
@@ -118,6 +149,7 @@ public static class ReceiverRole
 
                 byte[] combined = Fragmenter.Combine(pieces, expectedCount);
                 TransferStats.RecordReceive(combined.Length);
+                FileTransferService.ClearOffer();
                 if (currentType == PayloadType.Image)
                 {
                     ClipboardNative.SetImage(combined);

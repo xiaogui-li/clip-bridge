@@ -128,15 +128,23 @@ public static class SenderRole
                                 Console.WriteLine(clipboardChanged
                                     ? "[sender] 已模拟 Ctrl+C 复制选中内容"
                                     : "[sender] 模拟复制后剪贴板未变化（可能无选中内容），发送当前剪贴板内容");
-                                string text = ClipboardNative.GetText();
-                                if (string.IsNullOrEmpty(text))
+                                string[] files = ClipboardNative.GetFileDropList();
+                                if (files.Length > 0)
                                 {
-                                    Console.WriteLine("[sender] 剪贴板为空，跳过");
-                                    TransferLog.Send("热键触发但剪贴板为空，已跳过");
+                                    FileTransferService.SendOfferAsync(host, port, key, files, senderId).GetAwaiter().GetResult();
                                 }
                                 else
                                 {
-                                    SendAsync(host, port, key, text).GetAwaiter().GetResult();
+                                    string text = ClipboardNative.GetText();
+                                    if (string.IsNullOrEmpty(text))
+                                    {
+                                        Console.WriteLine("[sender] 剪贴板为空，跳过");
+                                        TransferLog.Send("热键触发但剪贴板为空，已跳过");
+                                    }
+                                    else
+                                    {
+                                        SendAsync(host, port, key, text).GetAwaiter().GetResult();
+                                    }
                                 }
                             }
                         }
@@ -192,6 +200,37 @@ public static class SenderRole
             ? text.Replace("\r", "\\r").Replace("\n", "\\n")
             : text[..40].Replace("\r", "\\r").Replace("\n", "\\n") + "…";
         await SendFramesAsync(host, port, key, payload, PayloadType.Text, $"字符数 {text.Length}，内容 \"{preview}\"").ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 建立短连接，把单个轻量载荷（如文件标记、拉取请求）作为单帧发送并以 End 帧收尾，
+    /// 供不走 Fragmenter 拼接的小消息复用；不累计传输字节统计。
+    /// </summary>
+    /// <param name="host">接收端主机。</param>
+    /// <param name="port">接收端端口。</param>
+    /// <param name="key">共享密钥。</param>
+    /// <param name="type">载荷类型。</param>
+    /// <param name="payload">载荷字节。</param>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 02:03:00</since>
+    internal static async Task SendRawPayloadAsync(string host, int port, string key, PayloadType type, byte[] payload)
+    {
+        byte[] keyBytes = Encoding.UTF8.GetBytes(key);
+        using TcpClient client = new();
+        await client.ConnectAsync(host, port).ConfigureAwait(false);
+        using NetworkStream stream = client.GetStream();
+        byte[] frame = new ProtocolFrame { Type = type, Sequence = 0, Payload = payload }.Serialize(keyBytes);
+        await stream.WriteAsync(frame).ConfigureAwait(false);
+        await stream.FlushAsync().ConfigureAwait(false);
+        AckFrame ack = await AckFrame.ReadFromAsync(stream, keyBytes).ConfigureAwait(false);
+        if (ack.Status != 0)
+            throw new InvalidOperationException($"载荷 {type} 被接收端拒绝，状态码 {ack.Status}");
+        byte[] end = new ProtocolFrame { Type = PayloadType.End, Sequence = 0, Payload = [] }.Serialize(keyBytes);
+        await stream.WriteAsync(end).ConfigureAwait(false);
+        await stream.FlushAsync().ConfigureAwait(false);
+        AckFrame endAck = await AckFrame.ReadFromAsync(stream, keyBytes).ConfigureAwait(false);
+        if (endAck.Status != 0)
+            throw new InvalidOperationException("结束帧未被接收端确认");
     }
 
     /// <summary>建立短连接，把截图 PNG 分片发送并累计统计。</summary>

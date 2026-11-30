@@ -33,6 +33,16 @@ public static class ProtocolConstants
     /// <since>2026-11-30 09:58:22</since>
     public const int MaxPayloadLength = 64 * 1024 - HeaderLength - HmacLength;
 
+    /// <summary>文件分片帧载荷头长度：fileIndex(4) + chunkSeq(4)。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 01:50:08</since>
+    public const int FileChunkHeaderLength = 8;
+
+    /// <summary>单个文件分片可携带的最大文件字节数。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 01:50:10</since>
+    public const int FileChunkDataLength = MaxPayloadLength - FileChunkHeaderLength;
+
     /// <summary>ACK 帧固定长度：magic(4)+version(1)+type(1)+seq(4)+status(1)+hmac(32)。</summary>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 09:58:24</since>
@@ -83,6 +93,26 @@ public enum PayloadType : byte
     /// <author>xiaogui</author>
     /// <since>2026-12-01 01:10:04</since>
     PeerChunk = 7,
+
+    /// <summary>文件标记帧：发送端复制文件/文件夹后发往接收端的轻量清单，不含文件内容。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 01:50:00</since>
+    FileOffer = 8,
+
+    /// <summary>文件拉取请求帧：接收端增强粘贴时发往标记来源端，请求推送标记对应的文件。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 01:50:02</since>
+    FilePullRequest = 9,
+
+    /// <summary>文件清单帧：推送端在文件数据前发送，含每个文件的相对路径、大小与 sha256。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 01:50:04</since>
+    FileMeta = 10,
+
+    /// <summary>文件数据分片帧：payload 前 8 字节为 fileIndex 与 chunkSeq，其后为文件字节。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 01:50:06</since>
+    FileChunk = 11,
 
     /// <summary>结束帧，标记一次传输的所有分片已发完。</summary>
     /// <author>xiaogui</author>

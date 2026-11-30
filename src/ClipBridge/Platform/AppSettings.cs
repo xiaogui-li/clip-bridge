@@ -72,6 +72,11 @@ public sealed class AppSettings
     /// <since>2026-11-30 16:35:40</since>
     public string ScreenshotHotkey { get; private set; }
 
+    /// <summary>获取或设置增强粘贴热键文本，切换存储目录时允许从新文件重载。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 02:05:00</since>
+    public string PasteHotkey { get; private set; }
+
     /// <summary>配置文件落盘格式：与公开属性一一对应。</summary>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 12:20:08</since>
@@ -111,6 +116,11 @@ public sealed class AppSettings
         /// <author>xiaogui</author>
         /// <since>2026-11-30 16:35:42</since>
         public string ScreenshotHotkey { get; set; } = string.Empty;
+
+        /// <summary>增强粘贴热键文本。</summary>
+        /// <author>xiaogui</author>
+        /// <since>2026-12-01 02:05:02</since>
+        public string PasteHotkey { get; set; } = string.Empty;
     }
 
     /// <summary>
@@ -124,11 +134,12 @@ public sealed class AppSettings
     /// <param name="senderPort">默认发送端目标端口。</param>
     /// <param name="hotkey">默认复制热键文本。</param>
     /// <param name="screenshotHotkey">默认截图热键文本。</param>
+    /// <param name="pasteHotkey">默认增强粘贴热键文本。</param>
     /// <returns>已加载或已初始化的配置实例。</returns>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 22:55:06</since>
     public static AppSettings Load(string receiverKey, string senderHost, string senderKey,
-        int receiverPort, int senderPort, string hotkey, string screenshotHotkey)
+        int receiverPort, int senderPort, string hotkey, string screenshotHotkey, string pasteHotkey)
     {
         string storageDir = StorageLocator.Resolve();
         string filePath = Path.Combine(storageDir, FileName);
@@ -162,6 +173,7 @@ public sealed class AppSettings
             NormalizePort(file.SenderPort, senderPort),
             string.IsNullOrWhiteSpace(file.Hotkey) ? hotkey : file.Hotkey,
             string.IsNullOrWhiteSpace(file.ScreenshotHotkey) ? screenshotHotkey : file.ScreenshotHotkey,
+            string.IsNullOrWhiteSpace(file.PasteHotkey) ? pasteHotkey : file.PasteHotkey,
             filePath);
 
         // 旧版配置文件可能缺少新增字段（如 ReceiverPort），加载时用默认值补齐并立即落盘，
@@ -173,7 +185,8 @@ public sealed class AppSettings
             || file.ReceiverPort < 1 || file.ReceiverPort > 65535
             || file.SenderPort < 1 || file.SenderPort > 65535
             || string.IsNullOrWhiteSpace(file.Hotkey)
-            || string.IsNullOrWhiteSpace(file.ScreenshotHotkey));
+            || string.IsNullOrWhiteSpace(file.ScreenshotHotkey)
+            || string.IsNullOrWhiteSpace(file.PasteHotkey));
         if (!existed || needsMigration)
             settings.Save();
         Console.WriteLine($"[settings] 配置已加载：{filePath}");
@@ -188,11 +201,12 @@ public sealed class AppSettings
     /// <param name="senderPort">发送端目标端口。</param>
     /// <param name="hotkey">复制热键文本。</param>
     /// <param name="screenshotHotkey">截图热键文本。</param>
+    /// <param name="pasteHotkey">增强粘贴热键文本。</param>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 22:55:08</since>
     public AppSettings(string receiverKey, string senderHost, string senderKey,
-        int receiverPort, int senderPort, string hotkey, string screenshotHotkey)
-        : this(receiverKey, senderHost, senderKey, receiverPort, senderPort, hotkey, screenshotHotkey,
+        int receiverPort, int senderPort, string hotkey, string screenshotHotkey, string pasteHotkey)
+        : this(receiverKey, senderHost, senderKey, receiverPort, senderPort, hotkey, screenshotHotkey, pasteHotkey,
             Path.Combine(StorageLocator.DefaultDirectory, FileName))
     {
     }
@@ -205,17 +219,19 @@ public sealed class AppSettings
     /// <param name="senderPort">发送端目标端口。</param>
     /// <param name="hotkey">复制热键文本。</param>
     /// <param name="screenshotHotkey">截图热键文本。</param>
+    /// <param name="pasteHotkey">增强粘贴热键文本。</param>
     /// <param name="filePath">配置文件完整路径。</param>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 22:55:10</since>
     private AppSettings(string receiverKey, string senderHost, string senderKey,
-        int receiverPort, int senderPort, string hotkey, string screenshotHotkey, string filePath)
+        int receiverPort, int senderPort, string hotkey, string screenshotHotkey, string pasteHotkey, string filePath)
     {
         ArgumentNullException.ThrowIfNull(receiverKey);
         ArgumentNullException.ThrowIfNull(senderHost);
         ArgumentNullException.ThrowIfNull(senderKey);
         ArgumentNullException.ThrowIfNull(hotkey);
         ArgumentNullException.ThrowIfNull(screenshotHotkey);
+        ArgumentNullException.ThrowIfNull(pasteHotkey);
         ArgumentNullException.ThrowIfNull(filePath);
         ReceiverKey = receiverKey;
         SenderTargetHost = senderHost;
@@ -224,6 +240,7 @@ public sealed class AppSettings
         SenderPort = NormalizePort(senderPort, DefaultPort);
         Hotkey = hotkey;
         ScreenshotHotkey = screenshotHotkey;
+        PasteHotkey = pasteHotkey;
         FilePath = filePath;
     }
 
@@ -280,23 +297,28 @@ public sealed class AppSettings
     }
 
     /// <summary>
-    /// 更新复制与截图热键，发生变化时立即落盘。
+    /// 更新复制、截图与增强粘贴热键，发生变化时立即落盘。
     /// </summary>
     /// <param name="hotkey">新复制热键。</param>
     /// <param name="screenshotHotkey">新截图热键。</param>
+    /// <param name="pasteHotkey">新增强粘贴热键。</param>
     /// <returns>配置是否与更新前不同。</returns>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 16:35:50</since>
-    public bool UpdateHotkeys(string hotkey, string screenshotHotkey)
+    public bool UpdateHotkeys(string hotkey, string screenshotHotkey, string pasteHotkey)
     {
         ArgumentNullException.ThrowIfNull(hotkey);
         ArgumentNullException.ThrowIfNull(screenshotHotkey);
+        ArgumentNullException.ThrowIfNull(pasteHotkey);
         hotkey = hotkey.Trim();
         screenshotHotkey = screenshotHotkey.Trim();
+        pasteHotkey = pasteHotkey.Trim();
         bool changed = !string.Equals(Hotkey, hotkey, StringComparison.Ordinal)
-            || !string.Equals(ScreenshotHotkey, screenshotHotkey, StringComparison.Ordinal);
+            || !string.Equals(ScreenshotHotkey, screenshotHotkey, StringComparison.Ordinal)
+            || !string.Equals(PasteHotkey, pasteHotkey, StringComparison.Ordinal);
         Hotkey = hotkey;
         ScreenshotHotkey = screenshotHotkey;
+        PasteHotkey = pasteHotkey;
         if (changed)
             Save();
         return changed;
@@ -406,6 +428,7 @@ public sealed class AppSettings
         int oldPort = SenderPort;
         string oldHotkey = Hotkey;
         string oldScreenshotHotkey = ScreenshotHotkey;
+        string oldPasteHotkey = PasteHotkey;
 
         FilePath = newPath;
         if (!File.Exists(FilePath))
@@ -419,6 +442,7 @@ public sealed class AppSettings
         SenderPort = NormalizePort(loaded.SenderPort, SenderPort);
         Hotkey = string.IsNullOrWhiteSpace(loaded.Hotkey) ? Hotkey : loaded.Hotkey;
         ScreenshotHotkey = string.IsNullOrWhiteSpace(loaded.ScreenshotHotkey) ? ScreenshotHotkey : loaded.ScreenshotHotkey;
+        PasteHotkey = string.IsNullOrWhiteSpace(loaded.PasteHotkey) ? PasteHotkey : loaded.PasteHotkey;
 
         bool valuesChanged = !string.Equals(oldKey, ReceiverKey, StringComparison.Ordinal)
             || !string.Equals(oldHost, SenderTargetHost, StringComparison.Ordinal)
@@ -426,7 +450,8 @@ public sealed class AppSettings
             || oldReceiverPort != ReceiverPort
             || oldPort != SenderPort
             || !string.Equals(oldHotkey, Hotkey, StringComparison.Ordinal)
-            || !string.Equals(oldScreenshotHotkey, ScreenshotHotkey, StringComparison.Ordinal);
+            || !string.Equals(oldScreenshotHotkey, ScreenshotHotkey, StringComparison.Ordinal)
+            || !string.Equals(oldPasteHotkey, PasteHotkey, StringComparison.Ordinal);
 
         string message;
         if (same)
@@ -515,7 +540,8 @@ public sealed class AppSettings
             ReceiverPort = ReceiverPort,
             SenderPort = SenderPort,
             Hotkey = Hotkey,
-            ScreenshotHotkey = ScreenshotHotkey
+            ScreenshotHotkey = ScreenshotHotkey,
+            PasteHotkey = PasteHotkey
         };
         try
         {
