@@ -10,7 +10,9 @@ import { computed, onUnmounted, ref } from 'vue'
 const props = defineProps({
   active: { type: String, default: 'home' },
   initialWidth: { type: Number, default: 208 },
-  initialCollapsed: { type: Boolean, default: false }
+  initialCollapsed: { type: Boolean, default: false },
+  senderRunning: { type: Boolean, default: false },
+  receiverRunning: { type: Boolean, default: false }
 })
 const emit = defineEmits(['navigate', 'persist'])
 
@@ -24,12 +26,23 @@ const width = ref(clamp(props.initialWidth || DEFAULT_WIDTH))
 
 const items = [
   { key: 'home', label: '首页', icon: 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z' },
-  { key: 'sender', label: '发送端配置', icon: 'M4 12h16m-6-6 6 6-6 6' },
-  { key: 'receiver', label: '接收端配置', icon: 'M20 12H4m6 6-6-6 6-6' },
+  // 发送端向上箭头、接收端向下箭头；dot 为右下角状态圆点的服务键。
+  { key: 'sender', label: '发送端配置', icon: 'M12 19V5m-6 6 6-6 6 6', dot: 'sender' },
+  { key: 'receiver', label: '接收端配置', icon: 'M12 5v14m-6-6 6 6 6-6', dot: 'receiver' },
   { key: 'settings', label: '设置', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm8-3a8 8 0 0 0-.14-1.5l2-1.5-2-3.46-2.36.95a8 8 0 0 0-2.6-1.5L14.5 2h-4l-.4 2.09a8 8 0 0 0-2.6 1.5l-2.36-.95-2 3.46 2 1.5A8 8 0 0 0 5 12c0 .52.05 1.02.14 1.5l-2 1.5 2 3.46 2.36-.95a8 8 0 0 0 2.6 1.5l.4 2.09h4l.4-2.09a8 8 0 0 0 2.6-1.5l2.36.95 2-3.46-2-1.5c.09-.48.14-.98.14-1.5z' }
 ]
 
 const sidebarWidth = computed(() => (collapsed.value ? '64px' : `${width.value}px`))
+
+/**
+ * 箭头右下角状态圆点：服务开启绿色、关闭红色。
+ * @author xiaogui
+ * @since 2026-11-30 22:26:00
+ */
+function dotColor(key) {
+  const running = key === 'sender' ? props.senderRunning : props.receiverRunning
+  return running ? '#4ADE80' : '#F87171'
+}
 
 /**
  * 把宽度限制在允许区间内。
@@ -143,6 +156,12 @@ function go(key) {
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path :d="item.icon" />
+          <circle
+            v-if="item.dot"
+            cx="18" cy="18" r="3"
+            :fill="dotColor(item.dot)"
+            stroke="#0B1220" stroke-width="1.5"
+          />
         </svg>
         <span v-if="!collapsed" class="nav-label">{{ item.label }}</span>
       </button>

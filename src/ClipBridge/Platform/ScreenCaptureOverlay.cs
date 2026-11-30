@@ -248,13 +248,19 @@ internal sealed class ScreenCaptureOverlay : Form
         }
     }
 
-    /// <summary>按下左键：记录锚点准备拖拽；若为确认后再次点击则先解除锁定重新框选。</summary>
+    /// <summary>按下右键退出截图；按下左键：记录锚点准备拖拽，若为确认后再次点击则先解除锁定重新框选。</summary>
     /// <param name="e">鼠标事件参数。</param>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 20:18:20</since>
+    /// <since>2026-11-30 22:31:20</since>
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        // 右键随时退出截图状态，与 Esc 等价；微信截图同样支持右键取消。
+        if (e.Button == MouseButtons.Right)
+        {
+            CancelCapture();
+            return;
+        }
         if (e.Button != MouseButtons.Left) return;
         _toolbar.Visible = false;
         _sizeLabel.Visible = false;

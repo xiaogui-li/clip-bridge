@@ -29,8 +29,9 @@ body {
 }
 button, select { font-family: inherit; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
-.wrap { max-width: 1080px; margin: 0 auto; padding: var(--space-xl) var(--space-lg); }
-.page { max-width: 1120px; margin: 0 auto; }
+/* 大屏最大化时内容铺满窗口：不再设固定上限，否则右侧会留出大片空白。 */
+.wrap { width: 100%; padding: var(--space-xl) var(--space-lg); }
+.page { width: 100%; }
 h1 { font-family: var(--font-head); font-size: 22px; font-weight: 500; letter-spacing: .5px; }
 h2 { font-family: var(--font-head); font-size: 14px; font-weight: 500; color: var(--color-muted-foreground); letter-spacing: 1px; text-transform: uppercase; margin-bottom: var(--space-md); }
 .sub { color: var(--color-muted-foreground); font-size: 13px; margin-top: 2px; }

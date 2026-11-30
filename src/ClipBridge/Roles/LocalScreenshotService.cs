@@ -20,6 +20,7 @@ public sealed class LocalScreenshotService : IDisposable
     private readonly AppSettings _settings;
     private Thread? _thread;
     private volatile bool _stopRequested;
+    private volatile bool _captureRequested;
 
     /// <summary>获取截图服务是否正在运行。</summary>
     /// <author>xiaogui</author>
@@ -74,6 +75,15 @@ public sealed class LocalScreenshotService : IDisposable
         TransferLog.Send("本地截图服务已停止");
     }
 
+    /// <summary>请求执行一次截图（供托盘菜单等外部调用），由服务线程在自己的 STA 上下文执行。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 21:45:00</since>
+    public void CaptureOnce()
+    {
+        if (IsRunning)
+            _captureRequested = true;
+    }
+
     /// <summary>截图服务线程主循环：注册热键、轮询消息、按动作处理截图结果。</summary>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 17:50:34</since>
@@ -98,11 +108,16 @@ public sealed class LocalScreenshotService : IDisposable
         {
             while (!_stopRequested)
             {
+                if (_captureRequested)
+                {
+                    _captureRequested = false;
+                    HandleCapture("托盘菜单截图");
+                }
                 if (HotKeyNative.PeekMessageW(out HotKeyNative.MSG msg, IntPtr.Zero, 0, 0, HotKeyNative.PM_REMOVE))
                 {
                     if (msg.message == HotKeyNative.WM_HOTKEY && msg.wParam.ToInt32() == HotKeyId)
                     {
-                        HandleCapture();
+                        HandleCapture($"截图热键 {_settings.ScreenshotHotkey}");
                     }
                     HotKeyNative.TranslateMessage(ref msg);
                     HotKeyNative.DispatchMessageW(ref msg);
@@ -120,13 +135,14 @@ public sealed class LocalScreenshotService : IDisposable
     }
 
     /// <summary>执行一次截图：调用覆盖层并按用户动作写剪贴板或保存文件，全程记录日志。</summary>
+    /// <param name="source">触发来源描述，用于日志。</param>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 17:50:36</since>
-    private void HandleCapture()
+    private void HandleCapture(string source)
     {
         try
         {
-            TransferLog.Send($"截图热键 {_settings.ScreenshotHotkey} 已触发，正在显示选区覆盖层");
+            TransferLog.Send($"{source} 已触发，正在显示选区覆盖层");
             CaptureResult result = ScreenCapture.CaptureSelection();
             switch (result.Action)
             {

@@ -6,14 +6,17 @@
  * @author xiaogui
  * @since 2026-11-30 15:37:15
  */
-import WarnBanner from '../components/WarnBanner.vue'
 import StatusControls from '../components/StatusControls.vue'
 import SenderTable from '../components/SenderTable.vue'
 import ReceiverTable from '../components/ReceiverTable.vue'
-import { computed } from 'vue'
+import TrendChart from '../components/TrendChart.vue'
+import { computed, ref } from 'vue'
 import { formatBytes, formatTime } from '../utils/format.js'
 
 const props = defineProps({ status: { type: Object, required: true } })
+
+// 趋势图时间范围：后端提供最近 120 分钟的滚动分钟桶，前端按所选范围切片。
+const trendRange = ref(60)
 
 const interval = computed({
   get: () => props.status.intervalMs,
@@ -62,9 +65,15 @@ const onlinePercent = computed(() => {
  * @author xiaogui
  * @since 2026-11-30 14:50:44
  */
-const targetText = computed(() =>
-  props.status.senderInfo?.target || props.status.config?.senderHost || '—'
-)
+const targetText = computed(() => {
+  if (props.status.senderInfo?.target) return props.status.senderInfo.target
+  const host = props.status.config?.senderHost
+  if (!host) return '—'
+  return `${host}:${props.status.config?.senderPort || 47831}`
+})
+
+// 接收端监听端口取自配置，留空时展示默认值。
+const receiverPort = computed(() => props.status.config?.receiverPort || 47831)
 </script>
 
 <template>
@@ -98,7 +107,30 @@ const targetText = computed(() =>
       </div>
     </section>
 
-    <WarnBanner :show="!status.hasOnline && status.loaded && status.receiverRunning" />
+    <section class="section">
+      <div class="section-head">
+        <h2>传输趋势</h2>
+        <div class="range-switch">
+          <button
+            v-for="minutes in [30, 60, 120]"
+            :key="minutes"
+            type="button"
+            :class="{ active: trendRange === minutes }"
+            @click="trendRange = minutes"
+          >{{ minutes }} 分钟</button>
+        </div>
+      </div>
+      <div class="trend-grid">
+        <article class="card trend-card">
+          <h3>传输次数 · 每分钟</h3>
+          <TrendChart :points="status.trend || []" metric="count" :range="trendRange" />
+        </article>
+        <article class="card trend-card">
+          <h3>传输字节 · 每分钟</h3>
+          <TrendChart :points="status.trend || []" metric="bytes" :range="trendRange" />
+        </article>
+      </div>
+    </section>
 
     <section class="section">
       <div class="section-head">
@@ -119,7 +151,7 @@ const targetText = computed(() =>
                 {{ status.receiverRunning ? '运行中' : '已停止' }}
               </span>
             </div>
-            <div class="link-detail">监听 0.0.0.0:47831 · 写入本机剪贴板</div>
+            <div class="link-detail">监听 0.0.0.0:{{ receiverPort }} · 写入本机剪贴板</div>
             <div class="link-metrics">
               <div><span>接收次数</span><strong>{{ status.stats?.receiveCount || 0 }}</strong></div>
               <div><span>接收字节</span><strong>{{ formatBytes(status.stats?.receiveBytes) }}</strong></div>
@@ -227,6 +259,15 @@ const targetText = computed(() =>
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .section-head h2 { margin: 0; }
 .section-note { font-size: 12px; color: var(--color-muted-foreground); font-family: var(--font-head); }
+.range-switch { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: var(--color-muted); }
+.range-switch button {
+  border: 0; border-radius: 6px; padding: 5px 11px; font-size: 11px;
+  background: transparent; color: var(--color-muted-foreground);
+}
+.range-switch button:hover { color: var(--color-foreground); }
+.range-switch button.active { background: var(--color-primary); color: #04150A; font-weight: 600; }
+.trend-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-lg); }
+.trend-card h3 { font-size: 13px; font-weight: 500; margin-bottom: 10px; color: var(--color-foreground); font-family: var(--font-head); }
 .links { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space-md); }
 .link-card {
   display: flex; gap: var(--space-md); background: var(--color-card); border: 1px solid var(--color-border);
@@ -264,5 +305,6 @@ const targetText = computed(() =>
   .hero-title { font-size: 26px; }
   .links { grid-template-columns: 1fr; }
   .link-metrics { grid-template-columns: 1fr; }
+  .trend-grid { grid-template-columns: 1fr; }
 }
 </style>

@@ -59,10 +59,26 @@ function cancelClose() {
   status.closeDialogVisible = false
 }
 
-onMounted(() => { window.__clipbridgeClosePrompt = handleClosePrompt })
+/**
+ * 供后端通过 WebView2 脚本调用的页面导航入口（托盘菜单"设置"）。
+ * @author xiaogui
+ * @since 2026-11-30 21:45:06
+ */
+function handleNavigate(page) {
+  if (['home', 'sender', 'receiver', 'settings'].includes(page)) {
+    activePage.value = page
+  }
+}
+
+onMounted(() => {
+  window.__clipbridgeClosePrompt = handleClosePrompt
+  window.__clipbridgeNavigate = handleNavigate
+})
 onBeforeUnmount(() => {
   if (window.__clipbridgeClosePrompt === handleClosePrompt)
     delete window.__clipbridgeClosePrompt
+  if (window.__clipbridgeNavigate === handleNavigate)
+    delete window.__clipbridgeNavigate
 })
 </script>
 
@@ -73,6 +89,8 @@ onBeforeUnmount(() => {
       :active="activePage"
       :initial-width="status.uiState.sidebarWidth"
       :initial-collapsed="status.uiState.sidebarCollapsed"
+      :sender-running="status.senderRunning"
+      :receiver-running="status.receiverRunning"
       @navigate="activePage = $event"
       @persist="state => status.saveUiState(state.sidebarWidth, state.sidebarCollapsed)"
     />
@@ -102,7 +120,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .shell { display: flex; min-height: 100vh; }
-.main { flex: 1; min-width: 0; padding: var(--space-xl) var(--space-lg); max-width: 1280px; }
+.main { flex: 1; min-width: 0; padding: var(--space-xl) var(--space-lg); }
 @media (max-width: 640px) { .main { padding: var(--space-lg) var(--space-md); } }
 .dialog-mask {
   position: fixed; inset: 0; background: #020617cc; display: flex;

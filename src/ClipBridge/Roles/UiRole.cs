@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Windows.Forms;
 using ClipBridge.Platform;
 using Microsoft.Web.WebView2.Core;
@@ -37,6 +38,39 @@ public static class UiRole
     /// <author>xiaogui</author>
     /// <since>2026-11-30 17:00:26</since>
     private static NotifyIcon? _trayIcon;
+
+    /// <summary>当前打开的自绘托盘菜单，重复右键时先关闭旧的。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 21:40:10</since>
+    private static TrayPopupMenu? _trayMenu;
+
+    /// <summary>托盘菜单用的接收端/发送端/截图服务委托，由 Program 在装配时注入。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 21:45:02</since>
+    private static Func<bool>? _isReceiverRunning;
+    private static Action? _startReceiver;
+    private static Action? _stopReceiver;
+    private static Func<bool>? _isSenderRunning;
+    private static Action? _startSender;
+    private static Action? _stopSender;
+    private static Action? _captureScreenshot;
+
+    /// <summary>注入托盘菜单快捷开关所需的服务委托。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 21:45:04</since>
+    public static void ConfigureTrayActions(
+        Func<bool> isReceiverRunning, Action startReceiver, Action stopReceiver,
+        Func<bool> isSenderRunning, Action startSender, Action stopSender,
+        Action captureScreenshot)
+    {
+        _isReceiverRunning = isReceiverRunning;
+        _startReceiver = startReceiver;
+        _stopReceiver = stopReceiver;
+        _isSenderRunning = isSenderRunning;
+        _startSender = startSender;
+        _stopSender = stopSender;
+        _captureScreenshot = captureScreenshot;
+    }
 
     /// <summary>标记 UI 窗口已进入消息循环。</summary>
     /// <author>xiaogui</author>
@@ -162,10 +196,12 @@ public static class UiRole
             // 启动即注册到托盘并全程保持可见，退出应用时才由 ExitApplication 隐藏。
             Visible = true
         };
-        ContextMenuStrip trayMenu = new();
-        trayMenu.Items.Add("显示窗口", null, (_, _) => ShowFromTray());
-        trayMenu.Items.Add("退出应用", null, (_, _) => ExitApplication());
-        tray.ContextMenuStrip = trayMenu;
+        // 右键使用自绘深色菜单，替代系统默认白色 ContextMenuStrip；双击仍直接唤出窗口。
+        tray.MouseClick += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Right)
+                ShowTrayMenu();
+        };
         tray.DoubleClick += (_, _) => ShowFromTray();
         _trayIcon = tray;
 
@@ -277,6 +313,81 @@ public static class UiRole
             _window.Hide();
             if (_trayIcon is not null)
                 _trayIcon.Visible = true;
+        });
+    }
+
+    /// <summary>在光标处弹出自绘深色托盘菜单，含收发快捷开关、截图、设置与退出。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 21:40:12</since>
+    private static void ShowTrayMenu()
+    {
+        if (_trayMenu is { IsDisposed: false })
+            _trayMenu.CloseImmediately();
+        TrayPopupMenu menu = new();
+        menu.AddItem("显示窗口", ShowFromTray, iconKind: 0);
+        menu.AddSeparator();
+        // 收发开关点击后保持菜单打开，状态由提供器实时读取，便于连续切换。
+        menu.AddItem("发送端", ToggleSender, iconKind: 2,
+            stateText: () => StateText(_isSenderRunning?.Invoke() ?? false),
+            stateColor: () => StateColor(_isSenderRunning?.Invoke() ?? false),
+            iconDotColor: () => StateDotColor(_isSenderRunning?.Invoke() ?? false),
+            keepOpen: true);
+        menu.AddItem("接收端", ToggleReceiver, iconKind: 3,
+            stateText: () => StateText(_isReceiverRunning?.Invoke() ?? false),
+            stateColor: () => StateColor(_isReceiverRunning?.Invoke() ?? false),
+            iconDotColor: () => StateDotColor(_isReceiverRunning?.Invoke() ?? false),
+            keepOpen: true);
+        menu.AddSeparator();
+        menu.AddItem("截图", () => _captureScreenshot?.Invoke(), iconKind: 4);
+        menu.AddItem("设置", ShowSettingsPage, iconKind: 5);
+        menu.AddSeparator();
+        menu.AddItem("退出应用", ExitApplication, iconKind: 1, danger: true);
+        _trayMenu = menu;
+        menu.ShowAt(Cursor.Position);
+    }
+
+    private static string StateText(bool running) => running ? "已开启" : "已关闭";
+
+    private static Color StateColor(bool running) => running
+        ? Color.FromArgb(74, 222, 128)
+        : Color.FromArgb(148, 163, 184);
+
+    /// <summary>托盘菜单图标右下角状态圆点：开启绿色、关闭红色。</summary>
+    private static Color StateDotColor(bool running) => running
+        ? Color.FromArgb(74, 222, 128)
+        : Color.FromArgb(248, 113, 113);
+
+    private static void ToggleSender()
+    {
+        if (_isSenderRunning?.Invoke() ?? false)
+            _stopSender?.Invoke();
+        else
+            _startSender?.Invoke();
+    }
+
+    private static void ToggleReceiver()
+    {
+        if (_isReceiverRunning?.Invoke() ?? false)
+            _stopReceiver?.Invoke();
+        else
+            _startReceiver?.Invoke();
+    }
+
+    /// <summary>唤出窗口并切到设置页，前端通过 window.__clipbridgeNavigate 暴露导航入口。</summary>
+    private static void ShowSettingsPage()
+    {
+        ShowFromTray();
+        _ = ShowSettingsPageDelayedAsync();
+    }
+
+    private static async Task ShowSettingsPageDelayedAsync()
+    {
+        await Task.Delay(600).ConfigureAwait(false);
+        InvokeOnUi(() =>
+        {
+            if (_webView is null || _webView.IsDisposed || _webView.CoreWebView2 is null)
+                return;
+            _ = _webView.ExecuteScriptAsync("window.__clipbridgeNavigate && window.__clipbridgeNavigate('settings');");
         });
     }
 
