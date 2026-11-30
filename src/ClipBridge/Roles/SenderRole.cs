@@ -106,15 +106,20 @@ public static class SenderRole
                             }
                             if (hotkeyId == ScreenshotHotKeyId)
                             {
-                                byte[]? png = ScreenCapture.CaptureSelection();
-                                if (png is null)
+                                CaptureResult capture = ScreenCapture.CaptureSelection();
+                                if (capture.Action == CaptureAction.Download)
                                 {
-                                    Console.WriteLine("[sender] 截图已取消");
-                                    TransferLog.Send("截图已取消，未发送");
+                                    Console.WriteLine($"[sender] 截图已保存到文件：{capture.FilePath ?? "（未知路径）"}，未发送");
+                                    TransferLog.Send($"截图已保存到文件 {capture.FilePath ?? "（未知路径）"}，未发送");
+                                }
+                                else if (capture.Action != CaptureAction.Clipboard || capture.Png is null || capture.Png.Length == 0)
+                                {
+                                    Console.WriteLine("[sender] 截图已取消或选区无效");
+                                    TransferLog.Send("截图已取消或选区无效，未发送");
                                 }
                                 else
                                 {
-                                    SendImageAsync(host, port, key, png).GetAwaiter().GetResult();
+                                    SendImageAsync(host, port, key, capture.Png).GetAwaiter().GetResult();
                                 }
                             }
                             else

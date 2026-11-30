@@ -4,7 +4,7 @@
  * 目录指针保存在用户目录，解压覆盖安装目录不会影响这里的设置；
  * 热键保存前由后端校验格式、互冲与系统占用。
  * @author xiaogui
- * @since 2026-11-30 16:36:28
+ * @since 2026-11-30 17:53:10
  */
 import { watch } from 'vue'
 import AppHeader from '../components/AppHeader.vue'
@@ -78,7 +78,7 @@ function applyCloseBehavior() {
 
     <section class="card">
       <h2>快捷键</h2>
-      <p class="hint">复制快捷键模拟 Ctrl+C 并把选中文本回传本机；截图快捷键弹出选区，确认后把图片回传本机剪贴板。</p>
+      <p class="hint">复制快捷键模拟 Ctrl+C 并把选中文本回传本机（需启动发送端）；截图快捷键弹出微信式选区，确定后把图片放入本机剪贴板，下载则另存为文件，应用开启即可用、无需启动发送端。</p>
       <div class="hotkey-grid">
         <div class="field">
           <span>复制快捷键</span>
@@ -110,7 +110,7 @@ function applyCloseBehavior() {
       </p>
       <p v-if="status.hotkeyMessage" class="ok">{{ status.hotkeyMessage }}</p>
       <p v-if="status.hotkeyError" class="error">{{ status.hotkeyError }}</p>
-      <p class="warn-text">点击输入框后直接按下组合键即可录入，Esc 取消录制；支持 Ctrl / Alt / Shift 组合字母或数字键。保存时会自动检查两个快捷键是否重复、是否被系统或其他程序占用。发送端运行中修改会立即重启生效。</p>
+      <p class="warn-text">点击输入框后直接按下组合键即可录入，Esc 取消录制；支持 Ctrl / Alt / Shift 组合字母或数字键。保存时会自动检查两个快捷键是否重复、是否被系统或其他程序占用；修改后立即生效，无需重启应用。</p>
     </section>
 
     <section class="card">

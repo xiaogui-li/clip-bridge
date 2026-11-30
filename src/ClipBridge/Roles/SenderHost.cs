@@ -15,7 +15,6 @@ namespace ClipBridge.Roles;
 public sealed class SenderHost : IDisposable
 {
     private const int SenderHotKeyId = 2;
-    private const int ScreenshotHotKeyId = 4;
 
     private readonly AppSettings _settings;
     private Thread? _thread;
@@ -24,6 +23,11 @@ public sealed class SenderHost : IDisposable
     private string _host = string.Empty;
     private string _key = string.Empty;
     private int _port;
+
+    /// <summary>获取截图热键文本，仅供设置页展示；实际截图由本地截图服务独立处理。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 17:51:02</since>
+    public string ScreenshotHotkeyDisplay => _settings.ScreenshotHotkey;
 
     /// <summary>获取发送端是否正在运行。</summary>
     /// <author>xiaogui</author>
@@ -49,11 +53,6 @@ public sealed class SenderHost : IDisposable
     /// <author>xiaogui</author>
     /// <since>2026-11-30 11:20:36</since>
     public string Hotkey => _settings.Hotkey;
-
-    /// <summary>获取截图热键文本。</summary>
-    /// <author>xiaogui</author>
-    /// <since>2026-11-30 16:35:24</since>
-    public string ScreenshotHotkey => _settings.ScreenshotHotkey;
 
     /// <summary>初始化发送端宿主。</summary>
     /// <param name="settings">应用运行时配置，启动时读取目标与密钥。</param>
@@ -100,24 +99,16 @@ public sealed class SenderHost : IDisposable
         TransferLog.Send("发送端已停止");
     }
 
-    /// <summary>发送端线程主循环：注册复制与截图两个热键、启动心跳，按热键分发文本或图片发送。</summary>
+    /// <summary>发送端线程主循环：只注册复制热键、启动心跳，按热键发送剪贴板文本；截图由本地截图服务独立处理。</summary>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 16:35:26</since>
+    /// <since>2026-11-30 17:51:04</since>
     private void RunLoop()
     {
         (uint copyModifiers, uint copyVk) = HotKeyNative.ParseHotKey(_settings.Hotkey);
-        (uint shotModifiers, uint shotVk) = HotKeyNative.ParseHotKey(_settings.ScreenshotHotkey);
         while (!HotKeyNative.RegisterHotKey(IntPtr.Zero, SenderHotKeyId, copyModifiers, copyVk) && !_stopRequested)
         {
             int err = Marshal.GetLastWin32Error();
             Console.Error.WriteLine($"[sender-host] 复制热键 {_settings.Hotkey} 注册失败（错误码 {err}），3 秒后重试");
-            for (int i = 0; i < 30 && !_stopRequested; i++)
-                Thread.Sleep(100);
-        }
-        while (!HotKeyNative.RegisterHotKey(IntPtr.Zero, ScreenshotHotKeyId, shotModifiers, shotVk) && !_stopRequested)
-        {
-            int err = Marshal.GetLastWin32Error();
-            Console.Error.WriteLine($"[sender-host] 截图热键 {_settings.ScreenshotHotkey} 注册失败（错误码 {err}），3 秒后重试");
             for (int i = 0; i < 30 && !_stopRequested; i++)
                 Thread.Sleep(100);
         }
@@ -138,39 +129,23 @@ public sealed class SenderHost : IDisposable
                 if (HotKeyNative.PeekMessageW(out HotKeyNative.MSG msg, IntPtr.Zero, 0, 0, HotKeyNative.PM_REMOVE))
                 {
                     int hotkeyId = msg.message == HotKeyNative.WM_HOTKEY ? msg.wParam.ToInt32() : -1;
-                    if (hotkeyId == SenderHotKeyId || hotkeyId == ScreenshotHotKeyId)
+                    if (hotkeyId == SenderHotKeyId)
                     {
                         try
                         {
-                            if (hotkeyId == ScreenshotHotKeyId)
+                            ClipboardShortcut.CopySelection(out bool clipboardChanged);
+                            Console.WriteLine(clipboardChanged
+                                ? "[sender-host] 已模拟 Ctrl+C 复制选中内容"
+                                : "[sender-host] 模拟复制后剪贴板未变化（可能无选中内容），发送当前剪贴板内容");
+                            string text = ClipboardNative.GetText();
+                            if (string.IsNullOrEmpty(text))
                             {
-                                byte[]? png = ScreenCapture.CaptureSelection();
-                                if (png is null)
-                                {
-                                    Console.WriteLine("[sender-host] 截图已取消");
-                                    TransferLog.Send("截图已取消，未发送");
-                                }
-                                else
-                                {
-                                    SenderRole.SendImageAsync(_host, _port, _key, png).GetAwaiter().GetResult();
-                                }
+                                Console.WriteLine("[sender-host] 剪贴板为空，跳过");
+                                TransferLog.Send("热键触发但剪贴板为空，已跳过");
                             }
                             else
                             {
-                                ClipboardShortcut.CopySelection(out bool clipboardChanged);
-                                Console.WriteLine(clipboardChanged
-                                    ? "[sender-host] 已模拟 Ctrl+C 复制选中内容"
-                                    : "[sender-host] 模拟复制后剪贴板未变化（可能无选中内容），发送当前剪贴板内容");
-                                string text = ClipboardNative.GetText();
-                                if (string.IsNullOrEmpty(text))
-                                {
-                                    Console.WriteLine("[sender-host] 剪贴板为空，跳过");
-                                    TransferLog.Send("热键触发但剪贴板为空，已跳过");
-                                }
-                                else
-                                {
-                                    SenderRole.SendAsync(_host, _port, _key, text).GetAwaiter().GetResult();
-                                }
+                                SenderRole.SendAsync(_host, _port, _key, text).GetAwaiter().GetResult();
                             }
                         }
                         catch (Exception ex)
@@ -191,7 +166,6 @@ public sealed class SenderHost : IDisposable
         finally
         {
             HotKeyNative.UnregisterHotKey(IntPtr.Zero, SenderHotKeyId);
-            HotKeyNative.UnregisterHotKey(IntPtr.Zero, ScreenshotHotKeyId);
             _heartbeat = null;
         }
     }

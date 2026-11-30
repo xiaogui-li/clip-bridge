@@ -16,7 +16,7 @@ public static class Program
     /// <param name="args">命令行参数。</param>
     /// <returns>退出码：0 正常，非 0 表示参数或运行错误。</returns>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 16:05:35</since>
+    /// <since>2026-11-30 17:21:26</since>
     [STAThread]
     public static int Main(string[] args)
     {
@@ -55,6 +55,16 @@ public static class Program
             case "ui":
             {
                 int apiPort = GetInt(options, "api-port", 47832);
+                // 单实例：已有界面进程时只唤醒它的窗口，不再启动第二个实例抢占端口与热键。
+                using SingleInstanceGuard guard = new();
+                if (!guard.Acquired)
+                {
+                    bool awakened = SingleInstanceGuard.NotifyExisting(apiPort, 47832);
+                    Console.WriteLine(awakened
+                        ? "[ui] 已有界面实例在运行，已请求唤出窗口，本进程退出。"
+                        : "[ui] 已有界面实例在运行，但唤醒请求未成功，本进程退出。");
+                    return 0;
+                }
                 int recvPort = GetInt(options, "port", 47831);
                 string key = options.GetValueOrDefault("key", "mysecret123");
                 string targetHost = options.GetValueOrDefault("target-host", "127.0.0.1");
@@ -65,6 +75,9 @@ public static class Program
                 AppSettings settings = AppSettings.Load(key, targetHost, key, recvPort, hotkey, screenshotHotkey);
                 using ReceiverHost receiver = new(recvPort, () => settings.ReceiverKey);
                 using SenderHost sender = new(settings);
+                // 本地截图服务与发送端解耦：UI 进程启动即常驻，截图写入本机剪贴板或另存文件。
+                using LocalScreenshotService screenshot = new(settings);
+                screenshot.Start();
                 using StatusApi api = new(apiPort, assets.WebRoot,
                     () => receiver.IsRunning,
                     () => receiver.Start(),
@@ -115,17 +128,26 @@ public static class Program
                     },
                     (hotkeyValue, screenshotValue) =>
                     {
+                        string oldCopy = settings.Hotkey;
+                        string oldShot = settings.ScreenshotHotkey;
                         bool changed = settings.UpdateHotkeys(hotkeyValue, screenshotValue);
-                        if (changed && sender.IsRunning)
+                        bool copyChanged = changed && !string.Equals(oldCopy, settings.Hotkey, StringComparison.OrdinalIgnoreCase);
+                        bool shotChanged = changed && !string.Equals(oldShot, settings.ScreenshotHotkey, StringComparison.OrdinalIgnoreCase);
+                        if (copyChanged && sender.IsRunning)
                         {
                             sender.Stop();
                             sender.Start();
+                        }
+                        if (shotChanged && screenshot.IsRunning)
+                        {
+                            screenshot.Stop();
+                            screenshot.Start();
                         }
                         return new
                         {
                             ok = true,
                             changed,
-                            requiresRestart = changed && sender.IsRunning,
+                            requiresRestart = false,
                             config = new
                             {
                                 receiverKey = settings.ReceiverKey,
@@ -138,9 +160,14 @@ public static class Program
                             }
                         };
                     },
-                    () => sender.IsRunning
-                        ? new[] { settings.Hotkey, settings.ScreenshotHotkey }
-                        : [],
+                                    // 截图服务常驻，其热键始终算作自身已注册；复制热键仅发送端运行时计入。
+                                    () =>
+                                    {
+                                        List<string> own = [settings.ScreenshotHotkey];
+                                        if (sender.IsRunning)
+                                            own.Add(settings.Hotkey);
+                                        return own.ToArray();
+                                    },
                     () => settings.RegenerateReceiverKey(),
                     () => settings.GetStorageInfo(),
                     path =>
@@ -196,7 +223,8 @@ public static class Program
                         return new { ok = true, uiState = uiState.Current };
                     },
                     () => UiRole.ExitApplication(),
-                    () => UiRole.MinimizeToTray());
+                    () => UiRole.MinimizeToTray(),
+                    () => UiRole.ShowFromTray());
                 api.Start();
                 string url = options.GetValueOrDefault("url", $"http://127.0.0.1:{apiPort}/");
                 UiRole.Run(url, stateStore: uiState);
