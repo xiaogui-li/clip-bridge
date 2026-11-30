@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using ClipBridge.Platform;
+using ClipBridge.Protocol;
 using ClipBridge.Roles;
 
 namespace ClipBridge;
@@ -72,19 +73,61 @@ public static class Program
                 string screenshotHotkey = options.GetValueOrDefault("screenshot-hotkey", "Ctrl+Shift+A");
                 using WebAssets assets = new();
                 UiStateStore uiState = new();
-                AppSettings settings = AppSettings.Load(key, targetHost, key, recvPort, hotkey, screenshotHotkey);
-                using ReceiverHost receiver = new(recvPort, () => settings.ReceiverKey);
+                // 趋势图分钟桶与累计统计落在存储目录，启动时先加载历史数据。
+                TransferStats.Initialize();
+                AppSettings settings = AppSettings.Load(key, targetHost, key, recvPort, AppSettings.DefaultPort,
+                    hotkey, screenshotHotkey);
+                // 统一配置快照：状态、热键保存、存储迁移与端口保存共用，避免遗漏字段。
+                object CurrentConfig() => new
+                {
+                    receiverKey = settings.ReceiverKey,
+                    senderHost = settings.SenderTargetHost,
+                    senderKey = settings.SenderKey,
+                    receiverPort = settings.ReceiverPort,
+                    senderPort = settings.SenderPort,
+                    hotkey = settings.Hotkey,
+                    screenshotHotkey = settings.ScreenshotHotkey,
+                    configFile = settings.FilePath
+                };
+                using ReceiverHost receiver = new(settings.ReceiverPort, () => settings.ReceiverKey);
                 using SenderHost sender = new(settings);
                 // 本地截图服务与发送端解耦：UI 进程启动即常驻，截图写入本机剪贴板或另存文件。
                 using LocalScreenshotService screenshot = new(settings);
                 screenshot.Start();
+
+                // 收发启停状态持久化：HTTP 与托盘两条启停路径都经包装委托落盘，下次启动自动恢复。
+                UiState restored = uiState.Load();
+                void PersistRunning() => uiState.UpdateRunning(sender.IsRunning, receiver.IsRunning);
+                bool StartReceiverPersisted() { bool ok = receiver.Start(); PersistRunning(); return ok; }
+                void StopReceiverPersisted() { receiver.Stop(); PersistRunning(); }
+                bool StartSenderPersisted() { bool ok = sender.Start(); PersistRunning(); return ok; }
+                void StopSenderPersisted() { sender.Stop(); PersistRunning(); }
+                if (restored.ReceiverRunning)
+                {
+                    // 快速重启时 47831 可能尚未完全释放，Start 内部捕获 SocketException 返回 false；
+                    // 用递增间隔重试最多 5 次（约 4.8 秒），避免自动恢复因系统端口延迟而失效。
+                    for (int attempt = 0; attempt < 5 && !receiver.IsRunning; attempt++)
+                    {
+                        try { receiver.Start(); }
+                        catch (Exception ex) { Console.Error.WriteLine($"[ui] 恢复接收端失败：{ex.Message}"); }
+                        if (!receiver.IsRunning)
+                            Thread.Sleep(400 * (attempt + 1));
+                    }
+                }
+                if (restored.SenderRunning)
+                {
+                    try { sender.Start(); }
+                    catch (Exception ex) { Console.Error.WriteLine($"[ui] 恢复发送端失败：{ex.Message}"); }
+                }
+                PersistRunning();
+
                 using StatusApi api = new(apiPort, assets.WebRoot,
                     () => receiver.IsRunning,
-                    () => receiver.Start(),
-                    () => receiver.Stop(),
+                    StartReceiverPersisted,
+                    StopReceiverPersisted,
                     () => sender.IsRunning,
-                    () => sender.Start(),
-                    () => sender.Stop(),
+                    StartSenderPersisted,
+                    StopSenderPersisted,
                     () => new
                     {
                         connected = sender.IsConnected,
@@ -104,27 +147,46 @@ public static class Program
                             lastError = sender.LastError
                         }
                     },
-                    () => new
-                    {
-                        receiverKey = settings.ReceiverKey,
-                        senderHost = settings.SenderTargetHost,
-                        senderKey = settings.SenderKey,
-                        senderPort = settings.SenderPort,
-                        hotkey = settings.Hotkey,
-                        screenshotHotkey = settings.ScreenshotHotkey,
-                        configFile = settings.FilePath
-                    },
-                    (host, newKey) =>
+                    () => CurrentConfig(),
+                    (host, newKey, port) =>
                     {
                         if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(newKey))
                             return false;
-                        bool changed = settings.UpdateSender(host, newKey);
+                        bool changed = settings.UpdateSender(host, newKey, port);
                         if (changed && sender.IsRunning)
                         {
                             sender.Stop();
                             sender.Start();
                         }
                         return changed;
+                    },
+                    port =>
+                    {
+                        bool wasRunning = receiver.IsRunning;
+                        bool portChanged = receiver.Port != (port >= 1 && port <= 65535 ? port : AppSettings.DefaultPort);
+                        if (portChanged && wasRunning)
+                            receiver.Stop();
+                        bool changed = settings.UpdateReceiverPort(port);
+                        if (portChanged)
+                            receiver.UpdatePort(settings.ReceiverPort);
+                        if (portChanged && wasRunning)
+                        {
+                            for (int attempt = 0; attempt < 5 && !receiver.IsRunning; attempt++)
+                            {
+                                try { receiver.Start(); }
+                                catch (Exception ex) { Console.Error.WriteLine($"[ui] 端口变更后重启接收端失败：{ex.Message}"); }
+                                if (!receiver.IsRunning)
+                                    Thread.Sleep(400 * (attempt + 1));
+                            }
+                        }
+                        PersistRunning();
+                        return new
+                        {
+                            ok = true,
+                            changed,
+                            receiverPort = settings.ReceiverPort,
+                            config = CurrentConfig()
+                        };
                     },
                     (hotkeyValue, screenshotValue) =>
                     {
@@ -148,16 +210,7 @@ public static class Program
                             ok = true,
                             changed,
                             requiresRestart = false,
-                            config = new
-                            {
-                                receiverKey = settings.ReceiverKey,
-                                senderHost = settings.SenderTargetHost,
-                                senderKey = settings.SenderKey,
-                                senderPort = settings.SenderPort,
-                                hotkey = settings.Hotkey,
-                                screenshotHotkey = settings.ScreenshotHotkey,
-                                configFile = settings.FilePath
-                            }
+                            config = CurrentConfig()
                         };
                     },
                                     // 截图服务常驻，其热键始终算作自身已注册；复制热键仅发送端运行时计入。
@@ -173,6 +226,8 @@ public static class Program
                     path =>
                     {
                         StorageChangeResult result = settings.ChangeStorageDirectory(path);
+                        if (result.Ok)
+                            TransferStats.ChangeStorage(result.Directory);
                         bool needRestart = result.RequiresRestart
                             || (result.ValuesChanged && (receiver.IsRunning || sender.IsRunning));
                         return new
@@ -185,16 +240,7 @@ public static class Program
                             pointerPersisted = result.PointerPersisted,
                             valuesChanged = result.ValuesChanged,
                             storage = settings.GetStorageInfo(),
-                            config = new
-                            {
-                                receiverKey = settings.ReceiverKey,
-                                senderHost = settings.SenderTargetHost,
-                                senderKey = settings.SenderKey,
-                                senderPort = settings.SenderPort,
-                                hotkey = settings.Hotkey,
-                                screenshotHotkey = settings.ScreenshotHotkey,
-                                configFile = settings.FilePath
-                            }
+                            config = CurrentConfig()
                         };
                     },
                     path =>
@@ -227,6 +273,11 @@ public static class Program
                     () => UiRole.ShowFromTray());
                 api.Start();
                 string url = options.GetValueOrDefault("url", $"http://127.0.0.1:{apiPort}/");
+                // 托盘菜单快捷开关直接复用 UI 内嵌的收发服务与截图服务，避免走 HTTP 绕行。
+                UiRole.ConfigureTrayActions(
+                    () => receiver.IsRunning, () => StartReceiverPersisted(), StopReceiverPersisted,
+                    () => sender.IsRunning, () => StartSenderPersisted(), StopSenderPersisted,
+                    () => screenshot.CaptureOnce());
                 UiRole.Run(url, stateStore: uiState);
                 return 0;
             }

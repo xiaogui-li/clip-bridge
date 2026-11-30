@@ -52,7 +52,10 @@ public static class StorageLocator
         {
             if (File.Exists(PointerFilePath))
             {
-                string text = File.ReadAllText(PointerFilePath, Encoding.UTF8).Trim();
+                // 指针文件由 Persist 以带 BOM 的 UTF-8 写入，部分 .NET 运行时不会自动去掉
+                // U+FEFF，导致路径解析失败并回退到 exe 目录；显式剥离 BOM 后存储目录才稳定。
+                string text = File.ReadAllText(PointerFilePath, Encoding.UTF8)
+                    .Trim().Trim('\uFEFF').Trim();
                 if (!string.IsNullOrWhiteSpace(text)
                     && TryNormalize(text, out string savedDir, out _)
                     && EnsureWritable(savedDir, out _))
@@ -88,7 +91,7 @@ public static class StorageLocator
             return false;
         }
 
-        string text = raw.Trim().Trim('"').Trim('\'');
+        string text = raw.Trim().Trim('\uFEFF').Trim().Trim('"').Trim('\'');
         try
         {
             directory = Path.GetFullPath(text);
@@ -140,7 +143,8 @@ public static class StorageLocator
         if (!string.IsNullOrEmpty(parent))
             Directory.CreateDirectory(parent);
         string temp = path + ".tmp";
-        File.WriteAllText(temp, directory, Encoding.UTF8);
+        // 无 BOM 写入：避免部分运行时读取时把 U+FEFF 当作路径首字符导致解析失败。
+        File.WriteAllText(temp, directory, new UTF8Encoding(false));
         File.Move(temp, path, true);
     }
 

@@ -122,6 +122,23 @@ public sealed class UiStateStore
         }
     }
 
+    /// <summary>保存发送端与接收端的启停状态，供下次启动自动恢复；其他字段保持不变。</summary>
+    /// <param name="senderRunning">发送端是否运行。</param>
+    /// <param name="receiverRunning">接收端是否运行。</param>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 22:32:00</since>
+    public void UpdateRunning(bool senderRunning, bool receiverRunning)
+    {
+        lock (_gate)
+        {
+            if (_current.SenderRunning == senderRunning && _current.ReceiverRunning == receiverRunning)
+                return;
+            _current.SenderRunning = senderRunning;
+            _current.ReceiverRunning = receiverRunning;
+            SaveLocked();
+        }
+    }
+
     /// <summary>复制状态对象，避免调用方修改内存缓存。</summary>
     /// <param name="source">源状态。</param>
     /// <returns>字段一致的独立副本。</returns>
@@ -136,7 +153,9 @@ public sealed class UiStateStore
         Maximized = source.Maximized,
         SidebarWidth = source.SidebarWidth,
         SidebarCollapsed = source.SidebarCollapsed,
-        CloseBehavior = source.CloseBehavior
+        CloseBehavior = source.CloseBehavior,
+        SenderRunning = source.SenderRunning,
+        ReceiverRunning = source.ReceiverRunning
     };
 
     /// <summary>原子写入当前状态到存储目录；目录不可写时只记录错误，不影响程序运行。</summary>
@@ -205,6 +224,16 @@ public sealed class UiState
     /// <author>xiaogui</author>
     /// <since>2026-11-30 16:59:16</since>
     public int CloseBehavior { get; set; }
+
+    /// <summary>上次退出时发送端是否运行，下次启动自动恢复。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 22:32:02</since>
+    public bool SenderRunning { get; set; }
+
+    /// <summary>上次退出时接收端是否运行，下次启动自动恢复。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-11-30 22:32:04</since>
+    public bool ReceiverRunning { get; set; }
 }
 
 /// <summary>窗口关闭行为取值：询问、直接退出、收起到系统托盘。</summary>
