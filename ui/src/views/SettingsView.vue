@@ -6,11 +6,42 @@
  * @author xiaogui
  * @since 2026-11-30 17:53:10
  */
-import { watch } from 'vue'
+import { computed, watch } from 'vue'
 import AppHeader from '../components/AppHeader.vue'
 import HotkeyRecorder from '../components/HotkeyRecorder.vue'
+import MarkdownContent from '../components/MarkdownContent.vue'
 
 const props = defineProps({ status: { type: Object, required: true } })
+
+const updateButtonText = computed(() => {
+  const phase = props.status.updateProgress?.phase
+  if (phase === 'downloading') return `${props.status.updateProgress.percent}%`
+  if (phase === 'installing') return '安装中…'
+  if (phase === 'ready') return '已下载'
+  if (props.status.update?.checking) return '检查中…'
+  return props.status.update?.hasUpdate ? '下载更新' : '检查更新'
+})
+
+const updateButtonSolid = computed(() => {
+  const phase = props.status.updateProgress?.phase
+  return phase === 'downloading' || phase === 'installing'
+})
+
+const updateInlineMessage = computed(() => {
+  const phase = props.status.updateProgress?.phase
+  if (phase === 'downloading') return `正在下载 ${props.status.updateProgress.fileName || '安装包'}`
+  if (phase === 'installing') return '下载完成，正在安装并重启…'
+  if (phase === 'ready') return '下载完成（验证模式，未安装）'
+  return props.status.update?.statusMessage || ''
+})
+
+/** 有更新时下载，否则重新检查；下载中按钮只作进度展示。 */
+function onUpdateClick() {
+  const phase = props.status.updateProgress?.phase
+  if (phase === 'downloading' || phase === 'installing' || phase === 'ready') return
+  if (props.status.update?.hasUpdate) props.status.startUpdateDownload()
+  else props.status.checkForUpdates()
+}
 
 watch(
   () => props.status.storage?.directory,
@@ -75,6 +106,34 @@ function applyCloseBehavior() {
       :api-ok="status.apiOk"
       :last-update="status.lastUpdate"
     />
+
+    <section class="card">
+      <h2>关于</h2>
+      <div class="rows">
+        <div class="row">
+          <span>当前版本</span>
+          <code>{{ status.appVersion || '—' }}</code>
+        </div>
+        <div class="row">
+          <span>安装包</span>
+          <code>{{ status.installerFileName || '—' }}</code>
+        </div>
+      </div>
+      <div class="actions update-actions">
+        <button
+          type="button"
+          class="update-button"
+          :class="{ solid: updateButtonSolid }"
+          :disabled="status.update.checking || updateButtonSolid"
+          @click="onUpdateClick"
+        >{{ updateButtonText }}</button>
+        <span class="update-inline" :class="{ error: !!status.update.checkError }">{{ updateInlineMessage }}</span>
+      </div>
+      <div v-if="status.update.hasUpdate" class="release-notes">
+        <div class="release-title">更新说明 · {{ status.update.latestVersion }}</div>
+        <MarkdownContent :markdown="status.update.releaseNotes || '暂无更新说明'" max-height="220px" />
+      </div>
+    </section>
 
     <section class="card">
       <h2>快捷键</h2>
@@ -238,6 +297,19 @@ function applyCloseBehavior() {
 .actions button:hover:not(:disabled) { border-color: var(--color-primary); }
 .actions button.primary { background: var(--color-primary); border-color: var(--color-primary); color: #04150A; font-weight: 600; }
 .actions button:disabled { opacity: .55; cursor: not-allowed; }
+.update-actions { align-items: center; }
+.update-button { min-width: 86px; }
+.update-button.solid { background: var(--color-primary); border-color: var(--color-primary); color: #04150A; font-weight: 600; opacity: 1; }
+.update-inline { font-size: 12px; color: var(--color-muted-foreground); word-break: break-all; }
+.update-inline.error { color: #F87171; }
+.release-notes {
+  margin-top: 14px; padding: 12px 14px; border: 1px solid var(--color-border);
+  border-radius: 8px; background: var(--color-background);
+}
+.release-title {
+  margin-bottom: 8px; font-family: var(--font-head); font-size: 12px;
+  color: var(--color-secondary); letter-spacing: .5px;
+}
 .warn-text { margin-top: 14px; font-size: 12px; color: var(--amber); }
 .ok { margin-top: 12px; font-size: 12px; color: var(--color-secondary); }
 .error { margin-top: 12px; font-size: 12px; color: #F87171; }

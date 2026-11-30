@@ -94,6 +94,9 @@ public static class Program
                 // 本地截图服务与发送端解耦：UI 进程启动即常驻，截图写入本机剪贴板或另存文件。
                 using LocalScreenshotService screenshot = new(settings);
                 screenshot.Start();
+                // 每次界面进程启动即异步检查更新；结果缓存在服务中，页面启动后读取并按需弹窗。
+                UpdateService updateService = new(() => UiRole.ExitApplication());
+                _ = updateService.CheckAsync();
 
                 // 收发启停状态持久化：HTTP 与托盘两条启停路径都经包装委托落盘，下次启动自动恢复。
                 UiState restored = uiState.Load();
@@ -270,7 +273,8 @@ public static class Program
                     },
                     () => UiRole.ExitApplication(),
                     () => UiRole.MinimizeToTray(),
-                    () => UiRole.ShowFromTray());
+                    () => UiRole.ShowFromTray(),
+                    updateService);
                 api.Start();
                 string url = options.GetValueOrDefault("url", $"http://127.0.0.1:{apiPort}/");
                 // 托盘菜单快捷开关直接复用 UI 内嵌的收发服务与截图服务，避免走 HTTP 绕行。

@@ -15,6 +15,19 @@ export function useStatus() {
   const loading = ref(false)
   const lastUpdate = ref('')
   const intervalMs = ref(5000)
+  // 应用版本信息：来自后端程序集版本，前端不另写一份版本号。
+  const appVersion = ref('')
+  const installerFileName = ref('')
+  const updateMessage = ref('')
+  // 更新检查与下载状态：设置页、启动弹窗和全局后台进度共用同一份状态。
+  const update = ref({
+    checking: false, hasUpdate: false, latestVersion: '', releaseNotes: '',
+    downloadUrl: '', assetName: '', statusMessage: '', checkError: '', dialogVisible: false
+  })
+  const updateProgress = ref({
+    phase: 'idle', percent: 0, bytesReceived: 0, totalBytes: 0,
+    fileName: '', filePath: '', error: ''
+  })
   const receiverRunning = ref(false)
   const senderRunning = ref(false)
   const senderInfo = ref({ connected: false, target: '', hotkey: '', lastError: '' })
@@ -62,6 +75,8 @@ export function useStatus() {
   const closeBehaviorError = ref('')
   const closeDialogVisible = ref(false)
   let timer = null
+  let updatePollTimer = null
+  let startupUpdateChecked = false
   let formsInitialized = false
 
   const hasOnline = computed(() => onlineCount.value > 0)
@@ -201,6 +216,8 @@ export function useStatus() {
       receiverRunning.value = data.receiverRunning ?? false
       senderRunning.value = data.senderRunning ?? false
       senderInfo.value = data.senderInfo || senderInfo.value
+      if (data.appVersion) appVersion.value = data.appVersion
+      if (data.installerFileName) installerFileName.value = data.installerFileName
       if (data.stats) stats.value = data.stats
       if (Array.isArray(data.trend)) trend.value = data.trend
       if (data.storage) storage.value = data.storage
@@ -576,17 +593,169 @@ export function useStatus() {
     }
   }
 
+  /** 把后端检查结果合并到全局状态；不覆盖正在进行的下载进度提示。 */
+  function applyUpdateCheck(data) {
+    update.value.checking = Boolean(data.checking)
+    update.value.hasUpdate = Boolean(data.hasUpdate)
+    update.value.latestVersion = data.latestVersion || ''
+    update.value.releaseNotes = data.releaseNotes || ''
+    update.value.downloadUrl = data.downloadUrl || ''
+    update.value.assetName = data.assetName || ''
+    update.value.checkError = data.checkError || ''
+  }
+
+  /** 合并后端下载进度快照。 */
+  function applyUpdateProgress(data) {
+    if (!data) return
+    updateProgress.value = {
+      phase: data.phase || 'idle',
+      percent: Number(data.percent) || 0,
+      bytesReceived: Number(data.bytesReceived) || 0,
+      totalBytes: Number(data.totalBytes) || 0,
+      fileName: data.fileName || '',
+      filePath: data.filePath || '',
+      error: data.error || ''
+    }
+  }
+
+  /** 启动更新后持续轮询下载进度，完成后自动停止。 */
+  function startUpdateProgressPolling() {
+    if (updatePollTimer) clearInterval(updatePollTimer)
+    updatePollTimer = setInterval(fetchUpdateProgress, 500)
+    fetchUpdateProgress()
+  }
+
+  /** 读取一次下载进度；失败与安装完成都停止轮询。 */
+  async function fetchUpdateProgress() {
+    try {
+      const response = await fetch('/api/update/progress', { cache: 'no-store' })
+      if (!response.ok) throw new Error('HTTP ' + response.status)
+      const data = await response.json()
+      applyUpdateProgress(data)
+      if (data.phase === 'downloading') {
+        update.value.statusMessage = `正在下载 ${data.percent || 0}%`
+      } else if (data.phase === 'installing') {
+        update.value.statusMessage = '下载完成，正在安装并重启…'
+      } else if (data.phase === 'ready') {
+        update.value.statusMessage = '下载完成（验证模式，未安装）'
+      } else if (data.phase === 'error') {
+        update.value.checkError = data.error || '更新下载失败'
+        update.value.statusMessage = '下载失败：' + update.value.checkError
+      }
+      if (data.phase !== 'downloading' && updatePollTimer) {
+        clearInterval(updatePollTimer)
+        updatePollTimer = null
+      }
+    } catch (error) {
+      if (updatePollTimer) {
+        clearInterval(updatePollTimer)
+        updatePollTimer = null
+      }
+      update.value.checkError = error.message
+      update.value.statusMessage = '获取下载进度失败：' + error.message
+    }
+  }
+
+  /**
+   * 应用启动检查：等待后端异步检查结束，发现新版本时弹出更新弹窗。
+   * 仅在页面首次挂载时执行一次，手动检查不会自动弹窗。
+   */
+  async function startupUpdateCheck() {
+    if (startupUpdateChecked) return
+    startupUpdateChecked = true
+    for (let attempt = 0; attempt < 40; attempt++) {
+      try {
+        const response = await fetch('/api/update/status', { cache: 'no-store' })
+        if (!response.ok) throw new Error('HTTP ' + response.status)
+        const data = await response.json()
+        applyUpdateCheck(data)
+        if (data.checking) {
+          await new Promise(resolve => setTimeout(resolve, 500))
+          continue
+        }
+        if (data.hasUpdate) {
+          update.value.statusMessage = `发现新版本 ${data.latestVersion}`
+          update.value.dialogVisible = true
+        }
+        return
+      } catch (error) {
+        if (attempt === 39) {
+          update.value.checkError = error.message
+          return
+        }
+        await new Promise(resolve => setTimeout(resolve, 500))
+      }
+    }
+  }
+
+  /** 手动检查更新；结果只更新设置页按钮后的提示，不弹窗。 */
+  async function checkForUpdates() {
+    update.value.checking = true
+    update.value.statusMessage = '检查中…'
+    update.value.checkError = ''
+    try {
+      const response = await fetch('/api/update/check', { method: 'POST' })
+      if (!response.ok) throw new Error('HTTP ' + response.status)
+      const data = await response.json()
+      applyUpdateCheck(data)
+      update.value.statusMessage = data.message || (data.hasUpdate
+        ? `发现新版本 ${data.latestVersion}`
+        : '已是最新版本')
+      if (data.checkError) update.value.checkError = data.checkError
+    } catch (error) {
+      update.value.checkError = error.message
+      update.value.statusMessage = '检查更新失败：' + error.message
+    } finally {
+      update.value.checking = false
+    }
+  }
+
+  /** 开始下载更新；设置页按钮与弹窗共用进度。 */
+  async function startUpdateDownload() {
+    try {
+      const response = await fetch('/api/update/download', { method: 'POST' })
+      if (!response.ok) throw new Error('HTTP ' + response.status)
+      const data = await response.json()
+      if (!data.ok) {
+        update.value.statusMessage = data.message || '无法开始下载更新'
+        return false
+      }
+      applyUpdateProgress(data.progress)
+      if (data.started) startUpdateProgressPolling()
+      return true
+    } catch (error) {
+      update.value.checkError = error.message
+      update.value.statusMessage = '下载更新失败：' + error.message
+      return false
+    }
+  }
+
+  /** 隐藏弹窗但保持下载继续，供后台下载入口使用。 */
+  function hideUpdateDialog() {
+    update.value.dialogVisible = false
+  }
+
   function restartTimer() {
     if (timer) clearInterval(timer)
     timer = setInterval(fetchStatus, intervalMs.value)
   }
 
   watch(intervalMs, restartTimer)
-  onMounted(() => { fetchUiState(); fetchStatus(); restartTimer() })
-  onUnmounted(() => { if (timer) clearInterval(timer) })
+  onMounted(() => {
+    fetchUiState()
+    fetchStatus()
+    restartTimer()
+    startupUpdateCheck()
+  })
+  onUnmounted(() => {
+    if (timer) clearInterval(timer)
+    if (updatePollTimer) clearInterval(updatePollTimer)
+  })
 
   return {
     senders, receivers, onlineCount, apiOk, loaded, loading, lastUpdate, intervalMs,
+    appVersion, installerFileName, updateMessage,
+    update, updateProgress, checkForUpdates, startUpdateDownload, hideUpdateDialog, fetchUpdateProgress,
     hasOnline, newestHeartbeat, receiverRunning, senderRunning, senderInfo, senderDetail, stats, trend,
     config, configForm, savingConfig, configError, configMessage,
     receiverPortForm, savingReceiverPort, receiverPortError, receiverPortMessage, saveReceiverPort,

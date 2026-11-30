@@ -8,6 +8,7 @@
  */
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import AppSidebar from './components/AppSidebar.vue'
+import MarkdownContent from './components/MarkdownContent.vue'
 import HomeView from './views/HomeView.vue'
 import SenderConfigView from './views/SenderConfigView.vue'
 import ReceiverConfigView from './views/ReceiverConfigView.vue'
@@ -18,6 +19,14 @@ import { useStatus } from './composables/useStatus.js'
 const status = reactive(useStatus())
 const activePage = ref('home')
 const dontAskAgain = ref(false)
+
+/** 格式化下载字节数。 */
+function formatBytes(bytes) {
+  const value = Number(bytes) || 0
+  if (value >= 1024 * 1024) return (value / 1024 / 1024).toFixed(1) + ' MB'
+  if (value >= 1024) return (value / 1024).toFixed(1) + ' KB'
+  return value + ' B'
+}
 
 /**
  * 供后端通过 WebView2 脚本调用的关闭确认入口。
@@ -115,6 +124,73 @@ onBeforeUnmount(() => {
         <button type="button" class="dialog-cancel" @click="cancelClose">取消</button>
       </div>
     </div>
+
+    <div v-if="status.update.dialogVisible" class="dialog-mask update-mask" @click.self="status.hideUpdateDialog">
+      <div class="dialog update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title">
+        <div class="update-head">
+          <h3 id="update-dialog-title">发现新版本 {{ status.update.latestVersion }}</h3>
+          <span class="version-badge">当前版本 <code>{{ status.appVersion }}</code></span>
+        </div>
+        <p class="update-tip">更新说明</p>
+        <MarkdownContent
+          class="update-notes"
+          :markdown="status.update.releaseNotes || '暂无更新说明'"
+          max-height="260px"
+        />
+        <div v-if="status.updateProgress.phase === 'downloading'" class="update-progress">
+          <div class="progress-label">
+            <span>正在下载 {{ status.updateProgress.fileName || '安装包' }}</span>
+            <strong>{{ status.updateProgress.percent }}%</strong>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" :style="{ width: status.updateProgress.percent + '%' }" />
+          </div>
+          <span class="progress-bytes">
+            {{ formatBytes(status.updateProgress.bytesReceived) }} / {{ formatBytes(status.updateProgress.totalBytes) }}
+          </span>
+        </div>
+        <p v-else-if="status.updateProgress.phase === 'installing'" class="update-state">下载完成，正在安装并重启应用…</p>
+        <p v-else-if="status.updateProgress.phase === 'ready'" class="update-state">下载完成（验证模式，未安装）</p>
+        <p v-else-if="status.updateProgress.phase === 'error'" class="update-state error">下载失败：{{ status.updateProgress.error }}</p>
+        <div class="update-actions">
+          <button
+            v-if="status.updateProgress.phase === 'downloading'"
+            type="button"
+            class="dialog-btn"
+            @click="status.hideUpdateDialog"
+          >后台下载</button>
+          <button
+            v-else-if="status.updateProgress.phase === 'error'"
+            type="button"
+            class="dialog-btn primary"
+            @click="status.startUpdateDownload"
+          >重试下载</button>
+          <button
+            v-else-if="status.updateProgress.phase === 'idle'"
+            type="button"
+            class="dialog-btn primary"
+            @click="status.startUpdateDownload"
+          >立即更新</button>
+          <button type="button" class="dialog-cancel" @click="status.hideUpdateDialog">
+            {{ status.updateProgress.phase === 'downloading' ? '稍后查看' : '稍后再说' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="status.updateProgress.phase === 'downloading' && !status.update.dialogVisible"
+      class="update-floating"
+      @click="status.update.dialogVisible = true"
+    >
+      <div class="floating-head">
+        <span>正在下载更新 {{ status.updateProgress.percent }}%</span>
+        <strong>{{ status.appVersion }} → {{ status.update.latestVersion }}</strong>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" :style="{ width: status.updateProgress.percent + '%' }" />
+      </div>
+    </div>
   </div>
 </template>
 
@@ -147,4 +223,40 @@ onBeforeUnmount(() => {
   color: var(--color-muted-foreground); font-size: 12px; cursor: pointer;
 }
 .dialog-cancel:hover { color: var(--color-foreground); }
+.update-mask { z-index: 120; }
+.update-dialog { width: min(620px, 94vw); gap: 12px; }
+.update-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.version-badge {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  padding: 4px 10px; border: 1px solid var(--color-border); border-radius: 999px;
+  background: var(--color-muted); font-size: 12px; color: var(--color-muted-foreground);
+}
+.version-badge code {
+  font-family: var(--font-head); font-size: 12px; color: var(--color-secondary);
+  padding: 1px 6px; border-radius: 999px; background: #16A34A22;
+}
+.update-tip { margin: 0 !important; font-family: var(--font-head); font-size: 12px; color: var(--color-secondary); }
+.update-notes {
+  border: 1px solid var(--color-border); border-radius: 8px;
+  padding: 10px 12px; background: var(--color-background);
+}
+.update-progress { display: flex; flex-direction: column; gap: 6px; }
+.progress-label { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--color-muted-foreground); }
+.progress-label strong { color: var(--color-secondary); font-family: var(--font-head); }
+.progress-track { height: 8px; border-radius: 999px; background: var(--color-muted); overflow: hidden; }
+.progress-fill { height: 100%; background: var(--color-primary); transition: width .2s ease; }
+.progress-bytes { font-size: 11px; color: var(--color-muted-foreground); font-family: var(--font-head); }
+.update-state { margin: 0 !important; color: var(--color-secondary); }
+.update-state.error { color: #F87171; }
+.update-actions { display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
+.update-actions .dialog-cancel { align-self: auto; }
+.update-floating {
+  position: fixed; right: 24px; bottom: 24px; z-index: 90;
+  width: min(320px, calc(100vw - 48px)); padding: 12px 14px;
+  border: 1px solid var(--color-border); border-radius: 10px;
+  background: var(--color-card); box-shadow: 0 12px 36px #0008; cursor: pointer;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.floating-head { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--color-foreground); }
+.floating-head strong { color: var(--color-secondary); font-family: var(--font-head); font-weight: 500; }
 </style>

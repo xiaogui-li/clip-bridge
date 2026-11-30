@@ -35,9 +35,13 @@
 | 后端 | .NET 8 / C#（`net8.0-windows`）、WinForms、Win32 P/Invoke |
 | 界面 | WebView2 + Vue 3 + Vite，页面资源内嵌进 exe |
 | 传输 | TCP 长连接，HMAC-SHA256 帧校验，分片 + ACK + 心跳 |
-| 发布 | `--self-contained true`、`PublishSingleFile=false`，拆包 zip |
+| 发布 | `--self-contained true`、`PublishSingleFile=false`；拆包 zip + Inno Setup exe 安装包 + WiX msi 安装包 |
 
 目标平台：**Windows x64**。exe 自包含 .NET 运行时；界面依赖系统 WebView2 Runtime（Win11 / 新版 Edge 通常已内置）。
+
+版本号采用三段式 `x.y.z`（当前 `0.0.1`），以 `src/ClipBridge/ClipBridge.csproj` 的 `Version` 为唯一来源；`/api/status` 的 `appVersion` 与设置页「当前版本」均读取程序集版本，exe/msi 安装包文件名同步带上版本号。
+
+更新默认检查 [Gitee Releases](https://gitee.com/li-zeye/clip-bridge/releases)：Release 标签需含三段版本号，说明正文按 Markdown 渲染，附件使用 `clipbridge-win-x64-<版本>.exe` 或 `.msi`。可用 `CLIPBRIDGE_UPDATE_URL` 指向兼容的 JSON 接口，`CLIPBRIDGE_UPDATE_SKIP_INSTALL=1` 仅用于验证下载流程。
 
 ## 📁 目录结构
 
@@ -52,14 +56,22 @@ clip-bridge/
 ├── publish/                 # 统一交付父目录
 │   ├── portable/            # 解压即用的可执行目录
 │   ├── clipbridge-package.zip
-│   └── installer/           # 预留：未来安装包
+│   └── installer/           # exe 与 msi 安装包 clipbridge-win-x64-<版本>.exe / .msi
 ├── LICENSE                  # Apache License 2.0
 └── README.md
 ```
 
 ## 🚀 快速开始
 
-### 解压即用（推荐）
+### 方式一：exe 安装（推荐）
+
+运行 `publish/installer/clipbridge-win-x64-<版本>.exe`，按向导选择安装目录（默认 `%ProgramFiles%\ClipBridge`），可选创建桌面快捷方式；安装后从开始菜单或桌面启动。卸载通过「设置 → 应用」或开始菜单的卸载项完成。安装包以管理员权限安装，配置仍落在用户目录指针指向的存储位置，卸载不会删除该目录。
+
+### 方式二：msi 安装
+
+运行 `publish/installer/clipbridge-win-x64-<版本>.msi`，双击或 `msiexec /i` 安装到 `%ProgramFiles%\ClipBridge`，自动创建开始菜单快捷方式。卸载通过「设置 → 应用」或 `msiexec /x` 完成。msi 由 WiX 生成，包含全部自包含运行时文件。
+
+### 方式三：解压即用
 
 1. 解压 `publish/clipbridge-package.zip` 到任意目录，目录内应同时包含 `clipbridge.exe` 与 `start-sender.bat`。
 2. （仅接收端机器）如需放行入站端口，右键管理员运行 `setup-firewall.bat`。
@@ -75,11 +87,17 @@ clip-bridge/
 | 首页 | 运行总览、收发统计、发送端/接收端在线列表（自动刷新） |
 | 发送端配置 | 填写目标 IP / 端口 / 密钥、启停发送服务、发送日志预览 |
 | 接收端配置 | 配置监听端口、查看/重新生成固定密钥、启停接收服务、发送端在线列表、接收日志预览 |
-| 设置 | 配置复制/截图热键并检查冲突、选择关闭窗口行为、查看/切换存储目录（Windows 原生目录选择框）、打开目录、恢复默认 |
+| 设置 | 查看版本号、检查/下载更新（Markdown 更新说明、进度与后台下载）、配置复制/截图热键并检查冲突、选择关闭窗口行为、查看/切换存储目录（Windows 原生目录选择框）、打开目录、恢复默认 |
 
 密钥约定：**接收端生成固定密钥 → 所有发送端填入同一密钥**。重新生成后，旧密钥的发送端会校验失败，需逐一更新。
 
 端口约定：发送端目标端口与接收端监听端口均可在对应配置页修改，留空或非法值回退默认 `47831`；端口变化且服务运行中时自动重启对应服务并持久化到配置文件。
+
+### 自动更新
+
+每次界面进程启动都会异步检查一次更新；发现新版本时弹出更新窗口，展示 Markdown 更新说明，并提供「立即更新」进度条与「后台下载」。后台下载期间窗口右下角持续显示下载百分比，设置页「检查更新」按钮也会变为实心进度按钮。下载完成后自动静默安装并重新打开应用（exe 使用 `/VERYSILENT`，msi 使用 `/quiet`；安装程序请求管理员权限时按系统 UAC 提示确认）。安装包缓存在系统临时目录 `ClipBridge/updates`。
+
+手动检查时提示与按钮同排展示；下载更新时按钮显示百分比，更新说明位于按钮下方并带滚动条。检查失败、下载失败与安装阶段均有明确状态提示。
 
 ## ⌨️ 命令行用法
 
@@ -139,7 +157,7 @@ clipbridge.exe --role ui [--api-port 47832] [--url http://127.0.0.1:47832/]
 
 ## 🛠️ 从源码构建
 
-前置条件：Node.js / npm、.NET 8 SDK（含 Windows targeting）、WebView2 Runtime。
+前置条件：Node.js / npm、.NET 8 SDK（含 Windows targeting）、WebView2 Runtime；生成 exe 安装包另需 Inno Setup 7，生成 msi 安装包另需 WiX v6（`dotnet tool install --global wix --version 6.*`，需用 .NET 6+ 工具链）。
 
 ```bat
 cd ui
@@ -148,9 +166,9 @@ cd ..
 scripts\publish-package.bat
 ```
 
-脚本会先构建 Vue，再发布到 `publish/portable/`，最后生成 `publish/clipbridge-package.zip`，同时清理仓库根目录的历史 zip。
+脚本会先构建 Vue，再发布到 `publish/portable/`，生成 `publish/clipbridge-package.zip`，随后调用 Inno Setup 生成 exe 安装包、调用 WiX（先由 `scripts/gen_msi_wxs.py` 扫描 portable 目录生成 wxs）生成 msi 安装包，均落在 `publish/installer/`，同时清理仓库根目录的历史 zip。版本号在脚本顶部 `APP_VERSION` 处维护，需与 csproj 的 `Version` 保持一致；exe 安装脚本 `scripts/clipbridge-installer.iss` 接收 `/DAppVersion`、`/DTargetArch` 参数决定输出文件名。
 
-> 注意：`scripts/publish-package.bat` 中 `DOTNET_ROOT` 当前写死为 `E:\_WorkTools\net-sdk`（本机实际 SDK 路径），在其他机器上构建请先改成实际的 .NET SDK 路径。该脚本的本机路径改动不纳入版本提交。
+> 注意：`scripts/publish-package.bat` 顶部「本机路径配置」中的 `DOTNET_ROOT`、`ISCC`、`WIX` 为构建机工具路径（本机分别为 `E:\_WorkTools\net-sdk`、`D:\_WorkTools\InnoSetup7\app\ISCC.exe`、`%USERPROFILE%\.dotnet\tools\wix.exe`），换机器构建时按实际路径修改即可；脚本内已用注释标注。
 
 其他脚本：`scripts/make_icon.py` 重新生成多尺寸图标与预览图；`scripts/start-selftest.bat` 启动后台接收端并发送测试文本。
 

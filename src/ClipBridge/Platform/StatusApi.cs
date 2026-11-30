@@ -58,6 +58,7 @@ public sealed class StatusApi : IDisposable
     /// <author>xiaogui</author>
     /// <since>2026-11-30 17:21:30</since>
     private readonly Action? _showApp;
+    private readonly UpdateService? _updateService;
     private CancellationTokenSource? _cts;
     private Task? _worker;
 
@@ -95,6 +96,7 @@ public sealed class StatusApi : IDisposable
     /// <param name="exitApp">真正退出应用的委托。</param>
     /// <param name="minimizeToTray">把窗口收起到系统托盘的委托。</param>
     /// <param name="showApp">唤出已有窗口的委托，供单实例唤醒使用。</param>
+    /// <param name="updateService">应用更新服务，提供检查与下载进度接口。</param>
     /// <author>xiaogui</author>
     /// <since>2026-11-30 17:21:32</since>
     public StatusApi(int port, string webRoot, Func<bool>? isReceiverRunning = null,
@@ -107,7 +109,8 @@ public sealed class StatusApi : IDisposable
         Func<string, object?>? changeStorage = null, Action<string>? openStorage = null,
         Func<string, object?>? browseStorage = null, Func<object?>? getUiState = null,
         Func<int, bool, int, object?>? saveUiState = null,
-        Action? exitApp = null, Action? minimizeToTray = null, Action? showApp = null)
+        Action? exitApp = null, Action? minimizeToTray = null, Action? showApp = null,
+        UpdateService? updateService = null)
     {
         _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         _webRoot = webRoot;
@@ -134,6 +137,7 @@ public sealed class StatusApi : IDisposable
         _exitApp = exitApp;
         _minimizeToTray = minimizeToTray;
         _showApp = showApp;
+        _updateService = updateService;
     }
 
     /// <summary>启动监听与请求处理循环。</summary>
@@ -178,6 +182,8 @@ public sealed class StatusApi : IDisposable
                 List<SenderStatus> senders = SenderRegistry.Snapshot();
                 object payload = new
                 {
+                    appVersion = AppVersion.Current,
+                    installerFileName = AppVersion.InstallerFileName("x64"),
                     serverTimeUtc = DateTime.UtcNow,
                     receiverRunning = _isReceiverRunning?.Invoke() ?? true,
                     senderRunning = _isSenderRunning?.Invoke() ?? false,
@@ -343,6 +349,37 @@ public sealed class StatusApi : IDisposable
                 object result = _saveUiState?.Invoke(width, collapsed, closeBehavior)
                     ?? new { ok = false, message = "后端未配置界面状态存储" };
                 await WriteJsonAsync(ctx, result).ConfigureAwait(false);
+            }
+            else if (path == "/api/update/status" && ctx.Request.HttpMethod == "GET")
+            {
+                await WriteJsonAsync(ctx, _updateService?.Status() ?? new { checking = false, hasUpdate = false }).ConfigureAwait(false);
+            }
+            else if (path == "/api/update/check" && ctx.Request.HttpMethod == "POST")
+            {
+                bool force = !string.Equals(ctx.Request.QueryString["force"], "0", StringComparison.Ordinal);
+                UpdateService.UpdateInfo? info = _updateService is null
+                    ? null
+                    : await _updateService.CheckAsync(force).ConfigureAwait(false);
+                await WriteJsonAsync(ctx, new
+                {
+                    ok = info is not null,
+                    hasUpdate = info?.HasUpdate ?? false,
+                    latestVersion = info?.LatestVersion ?? string.Empty,
+                    releaseNotes = info?.ReleaseNotes ?? string.Empty,
+                    message = info?.Message ?? "后端未配置更新服务",
+                    checkError = info?.CheckError ?? string.Empty
+                }).ConfigureAwait(false);
+            }
+            else if (path == "/api/update/download" && ctx.Request.HttpMethod == "POST")
+            {
+                object result = _updateService is null
+                    ? new { ok = false, started = false, reason = "not-configured", message = "后端未配置更新服务" }
+                    : await _updateService.StartDownloadAsync().ConfigureAwait(false);
+                await WriteJsonAsync(ctx, result).ConfigureAwait(false);
+            }
+            else if (path == "/api/update/progress" && ctx.Request.HttpMethod == "GET")
+            {
+                await WriteJsonAsync(ctx, _updateService?.Progress() ?? new { phase = "idle", percent = 0 }).ConfigureAwait(false);
             }
             else if (path == "/api/app/exit" && ctx.Request.HttpMethod == "POST")
             {
