@@ -10,7 +10,7 @@ REM   ISCC        : Inno Setup 命令行编译器（生成 exe 安装包）
 REM   WIX         : WiX v6 命令行编译器（生成 msi 安装包，dotnet tool 安装）
 REM ============================================================
 set DOTNET_ROOT=E:\_WorkTools\net-sdk
-set ISCC=D:\_WorkTools\InnoSetup7\app\ISCC.exe
+set ISCC=E:\_WorkTools\InnoSetup7\ISCC.exe
 set WIX=%USERPROFILE%\.dotnet\tools\wix.exe
 set PATH=%DOTNET_ROOT%;%PATH%
 chcp 65001 >nul
