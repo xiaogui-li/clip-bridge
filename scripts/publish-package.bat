@@ -3,22 +3,23 @@ setlocal
 set ROOT=%~dp0..
 
 REM ============================================================
-REM 本机路径配置（对内说明：以下三处为本机工具路径，换机器构建时需改成实际路径；
-REM 这些改动只在本工作区保留，不纳入版本提交）
-REM   DOTNET_ROOT : .NET 8 SDK 根目录
-REM   ISCC        : Inno Setup 命令行编译器（生成 exe 安装包）
-REM   WIX         : WiX v6 命令行编译器（生成 msi 安装包，dotnet tool 安装）
+REM Local tool paths (update these when building on another machine).
+REM   DOTNET_ROOT : .NET 8 SDK root
+REM   ISCC        : Inno Setup command line compiler (exe installer)
+REM   WIX         : WiX v6 command line compiler (msi installer, dotnet tool)
+REM   PYTHON      : concrete interpreter (avoid the broken vsm python.cmd shim)
 REM ============================================================
 set DOTNET_ROOT=E:\_WorkTools\net-sdk
 set ISCC=E:\_WorkTools\InnoSetup7\ISCC.exe
 set WIX=%USERPROFILE%\.dotnet\tools\wix.exe
+set PYTHON=E:\_WorkApp\conda\python.exe
 set PATH=%DOTNET_ROOT%;%PATH%
 chcp 65001 >nul
 
 cd /d "%ROOT%"
 set ROOT=%CD%
 
-REM 版本号唯一来源：仓库根 VERSION 文件；本脚本不写死版本号，仅读取用于产物命名。
+REM Single version source: repository-root VERSION file; this script only reads it for output names.
 set /p APP_VERSION=<"%ROOT%\VERSION"
 
 cd /d "%ROOT%\ui"
@@ -72,7 +73,7 @@ if not exist "%WIX%" (
   echo WiX compiler not found: %WIX%
   exit /b 1
 )
-python "%ROOT%\scripts\gen_msi_wxs.py" --source "%APPDIR%" --output "%WXSFILE%" --arch %TARGET_ARCH% --icon "%ROOT%\src\ClipBridge\clipbridge.ico"
+"%PYTHON%" "%ROOT%\scripts\gen_msi_wxs.py" --source "%APPDIR%" --output "%WXSFILE%" --arch %TARGET_ARCH% --icon "%ROOT%\src\ClipBridge\clipbridge.ico"
 if errorlevel 1 exit /b 1
 "%WIX%" build "%WXSFILE%" -out "%INSTALLERDIR%\clipbridge-win-%TARGET_ARCH%-%APP_VERSION%.msi" -pdbtype none -arch %TARGET_ARCH%
 if errorlevel 1 exit /b 1
