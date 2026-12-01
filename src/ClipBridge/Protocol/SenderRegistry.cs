@@ -108,26 +108,52 @@ public static class SenderRegistry
 
     /// <summary>
     /// 获取当前发送端列表的独立副本快照（供 API 输出）。
+    /// 同一来源 IP 只保留最近心跳的一条，避免发送端重启后旧 SenderId（断联）与新 SenderId（在线）同时列出；
+    /// 状态直接取保留条目的最新心跳计算结果。空 IP 与 unknown 不参与合并，避免来源解析失败时被误判为同一台。
     /// 返回副本而非内部对象引用，避免心跳线程并发改写导致 API 输出字段与在线计数不一致。
     /// </summary>
-    /// <returns>与内部状态解耦的快照列表。</returns>
+    /// <returns>按 IP 去重、与内部状态解耦的快照列表。</returns>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 12:10:54</since>
+    /// <since>2026-12-01 15:30:00</since>
     public static List<SenderStatus> Snapshot()
     {
         Refresh();
-        return Entries.Values
-            .OrderBy(e => e.MachineName)
-            .Select(e => new SenderStatus
+        List<SenderStatus> result = [];
+        Dictionary<string, int> indexByIp = new(StringComparer.OrdinalIgnoreCase);
+        foreach (SenderStatus entry in Entries.Values.OrderBy(e => e.MachineName))
+        {
+            string ip = entry.RemoteIp;
+            if (string.IsNullOrWhiteSpace(ip) || string.Equals(ip, "unknown", StringComparison.OrdinalIgnoreCase))
             {
-                SenderId = e.SenderId,
-                MachineName = e.MachineName,
-                RemoteIp = e.RemoteIp,
-                Version = e.Version,
-                ListenPort = e.ListenPort,
-                LastSeenUtc = e.LastSeenUtc,
-                IsOnline = e.IsOnline
-            })
-            .ToList();
+                result.Add(Copy(entry));
+                continue;
+            }
+            if (!indexByIp.TryGetValue(ip, out int index))
+            {
+                indexByIp[ip] = result.Count;
+                result.Add(Copy(entry));
+            }
+            else if (entry.LastSeenUtc > result[index].LastSeenUtc)
+            {
+                result[index] = Copy(entry);
+            }
+        }
+        return result.OrderBy(e => e.MachineName).ToList();
     }
+
+    /// <summary>复制发送端状态字段，隔离注册表内部对象与 API 快照。</summary>
+    /// <param name="entry">注册表内部条目。</param>
+    /// <returns>字段一致的独立副本。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 15:30:02</since>
+    private static SenderStatus Copy(SenderStatus entry) => new()
+    {
+        SenderId = entry.SenderId,
+        MachineName = entry.MachineName,
+        RemoteIp = entry.RemoteIp,
+        Version = entry.Version,
+        ListenPort = entry.ListenPort,
+        LastSeenUtc = entry.LastSeenUtc,
+        IsOnline = entry.IsOnline
+    };
 }
