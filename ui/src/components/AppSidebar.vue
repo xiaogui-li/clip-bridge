@@ -189,7 +189,9 @@ function go(key) {
   border-right: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
-  padding: var(--space-md) var(--space-sm);
+  /* 顶部留白与主内容区(--space-xl)对齐：自绘标题条与 WebView 视口紧贴，
+     侧栏首项需下移，避免与标题条在视觉上重叠遮盖。@author xiaogui @since 2026-12-01 10:02:07 */
+  padding: var(--space-xl) var(--space-sm) var(--space-md);
   transition: width 200ms ease, flex-basis 200ms ease;
 }
 .sidebar.collapsed { transition: width 200ms ease, flex-basis 200ms ease; }
