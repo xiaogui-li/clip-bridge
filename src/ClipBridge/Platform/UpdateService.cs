@@ -36,8 +36,16 @@ public sealed class UpdateService
     private Task? _downloadTask;
     private UpdateInfo? _result;
     private bool _checking;
+    private bool _peerChecking;
+    private bool _peerCheckTriggered;
+    private bool _peerAutoDetected;
     private DownloadState _download = new();
     private PeerUpdateService.PeerCandidate? _peerCandidate;
+
+    /// <summary>互联检查在收发服务启动后等待心跳注册表建立的延迟毫秒数（心跳周期 5 秒）。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 10:45:48</since>
+    private const int PeerCheckDelayMs = 6000;
 
     /// <summary>
     /// 初始化更新服务。
@@ -54,10 +62,11 @@ public sealed class UpdateService
 
     /// <summary>
     /// 查询当前更新状态，供界面启动时与轮询时使用。
+    /// checking 合并外网检查与互联检查两种进行中状态，确保前端能等到延迟触发的互联结果。
     /// </summary>
     /// <returns>检查状态与最新版本信息。</returns>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 23:42:10</since>
+    /// <since>2026-12-01 10:45:49</since>
     public object Status()
     {
         lock (_gate)
@@ -66,7 +75,7 @@ public sealed class UpdateService
             return new
             {
                 currentVersion = AppVersion.Current,
-                checking = _checking,
+                checking = _checking || _peerChecking,
                 hasUpdate = info?.HasUpdate ?? false,
                 latestVersion = info?.LatestVersion ?? string.Empty,
                 releaseNotes = info?.ReleaseNotes ?? string.Empty,
@@ -78,8 +87,63 @@ public sealed class UpdateService
                 peerHost = info?.PeerHost ?? string.Empty,
                 checkedAtUtc = info?.CheckedAtUtc,
                 message = info?.Message ?? string.Empty,
-                checkError = info?.CheckError ?? string.Empty
+                checkError = info?.CheckError ?? string.Empty,
+                peerAutoDetected = _peerAutoDetected
             };
+        }
+    }
+
+    /// <summary>
+    /// 收发服务启动成功后调度一次互联更新检查。延迟等待心跳注册表建立，避免服务刚启动时
+    /// 对端心跳尚未到达而漏检；进程内只触发一次，自动恢复、HTTP 与托盘三条启动路径共享去重。
+    /// 外网检查发现的更新优先保留，仅当外网无更新时才用互联结果替换。
+    /// </summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 10:45:50</since>
+    public void SchedulePeerCheck()
+    {
+        lock (_gate)
+        {
+            if (_peerCheckTriggered) return;
+            _peerCheckTriggered = true;
+            _peerChecking = true;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(PeerCheckDelayMs).ConfigureAwait(false);
+                UpdateInfo? peerInfo = await TryPeerUpdateAsync().ConfigureAwait(false);
+                if (peerInfo is null) return;
+                CommitResult(peerInfo, peerAuto: true);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[update] 服务启动后互联检查失败：{ex.Message}");
+            }
+            finally
+            {
+                lock (_gate) _peerChecking = false;
+            }
+        });
+    }
+
+    /// <summary>
+    /// 统一写回检查结果：互联自动探测到更新后，较慢返回的外网"无更新/失败"结果不得覆盖它。
+    /// 手动或启动的外网检查结果正常覆盖，并清除互联自动标记以避免旧弹窗状态残留。
+    /// </summary>
+    /// <param name="info">本次检查得到的信息。</param>
+    /// <param name="peerAuto">结果是否来自服务启动后的互联自动探测。</param>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 10:45:51</since>
+    private void CommitResult(UpdateInfo info, bool peerAuto)
+    {
+        lock (_gate)
+        {
+            if (!peerAuto && _peerAutoDetected && _result?.HasUpdate == true)
+                return;
+            _result = info;
+            _peerAutoDetected = peerAuto && info.HasUpdate;
         }
     }
 
@@ -174,7 +238,12 @@ public sealed class UpdateService
     /// <since>2026-11-30 23:42:18</since>
     private async Task<UpdateInfo> CheckCoreAsync()
     {
-        lock (_gate) _checking = true;
+        lock (_gate)
+        {
+            _checking = true;
+            // 手动/启动的外网检查会重置互联自动标记，避免旧的自动弹窗状态残留。
+            _peerAutoDetected = false;
+        }
         try
         {
             string url = Environment.GetEnvironmentVariable(UpdateUrlVariable) is { Length: > 0 } configured
@@ -187,7 +256,7 @@ public sealed class UpdateService
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
                 UpdateInfo empty = new() { Message = "检查完成，暂无已发布的更新" };
-                lock (_gate) _result = empty;
+                CommitResult(empty, peerAuto: false);
                 return empty;
             }
             response.EnsureSuccessStatusCode();
@@ -211,7 +280,7 @@ public sealed class UpdateService
                     info = peerInfo;
                 }
             }
-            lock (_gate) _result = info;
+            CommitResult(info, peerAuto: false);
             return info;
         }
         catch (Exception ex)
@@ -221,7 +290,7 @@ public sealed class UpdateService
             UpdateInfo? peerInfo = await TryPeerUpdateAsync().ConfigureAwait(false);
             if (peerInfo is not null)
             {
-                lock (_gate) _result = peerInfo;
+                CommitResult(peerInfo, peerAuto: false);
                 return peerInfo;
             }
             UpdateInfo failed = new()
@@ -229,7 +298,7 @@ public sealed class UpdateService
                 Message = "检查更新失败",
                 CheckError = ex.Message
             };
-            lock (_gate) _result = failed;
+            CommitResult(failed, peerAuto: false);
             return failed;
         }
         finally
@@ -353,7 +422,7 @@ public sealed class UpdateService
     /// </summary>
     /// <param name="info">互联来源的更新信息。</param>
     /// <author>xiaogui</author>
-    /// <since>2026-12-01 01:10:34</since>
+    /// <since>2026-12-01 11:04:05</since>
     private async Task DownloadFromPeerAndInstallAsync(UpdateInfo info)
     {
         string? finalPath = null;
@@ -369,9 +438,15 @@ public sealed class UpdateService
             if (!TryPrepareDirectory(directory))
                 throw new IOException("存储目录 updates/ 不可写，互联升级需要该目录落盘");
 
-            PeerUpdateService.PullResult pull = await PeerUpdateService.PullAsync(peer, "download", percent =>
+            PeerUpdateService.PullResult pull = await PeerUpdateService.PullAsync(peer, "download", (percent, received, total) =>
             {
-                lock (_gate) _download.Percent = percent;
+                // 与外网下载保持一致：百分比与字节数同步写回，避免界面出现 0B/0B。
+                lock (_gate)
+                {
+                    _download.Percent = percent;
+                    _download.BytesReceived = received;
+                    _download.TotalBytes = total;
+                }
             }).ConfigureAwait(false);
             if (!pull.Ok || !pull.HasPackage)
                 throw new InvalidOperationException(string.IsNullOrWhiteSpace(pull.Message) ? "互联安装包传输失败" : pull.Message);

@@ -218,11 +218,11 @@ public static class PeerUpdateService
     /// </summary>
     /// <param name="peer">互联升级候选对端。</param>
     /// <param name="mode">probe=仅探测；download=拉取完整包。</param>
-    /// <param name="onProgress">传输进度回调（百分比）。</param>
+    /// <param name="onProgress">传输进度回调（百分比、已接收字节数、总字节数）。</param>
     /// <returns>拉取结果。</returns>
     /// <author>xiaogui</author>
-    /// <since>2026-12-01 01:10:22</since>
-    public static async Task<PullResult> PullAsync(PeerCandidate peer, string mode, Action<int>? onProgress = null)
+    /// <since>2026-12-01 11:03:58</since>
+    public static async Task<PullResult> PullAsync(PeerCandidate peer, string mode, Action<int, long, long>? onProgress = null)
     {
         if (peer is null) throw new ArgumentNullException(nameof(peer));
         using TcpClient client = new();
@@ -278,7 +278,7 @@ public static class PeerUpdateService
                 received += frame.Payload.Length;
                 await SendAckAsync(stream, key, frame.Sequence, AckOk).ConfigureAwait(false);
                 if (meta.Size > 0)
-                    onProgress?.Invoke((int)Math.Min(99, received * 100 / meta.Size));
+                    onProgress?.Invoke((int)Math.Min(99, received * 100 / meta.Size), received, meta.Size);
             }
 
             if (!Fragmenter.IsComplete(pieces, expected, PayloadType.PeerChunk))

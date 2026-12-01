@@ -24,7 +24,7 @@ export function useStatus() {
   const update = ref({
     checking: false, hasUpdate: false, latestVersion: '', releaseNotes: '',
     downloadUrl: '', assetName: '', origin: '', peerName: '', peerVersion: '', peerHost: '',
-    statusMessage: '', checkError: '', dialogVisible: false
+    statusMessage: '', checkError: '', dialogVisible: false, peerAutoDetected: false
   })
   const updateProgress = ref({
     phase: 'idle', percent: 0, bytesReceived: 0, totalBytes: 0,
@@ -85,6 +85,7 @@ export function useStatus() {
   let timer = null
   let updatePollTimer = null
   let startupUpdateChecked = false
+  let peerAutoDialogShownVersion = ''
   let formsInitialized = false
 
   const hasOnline = computed(() => onlineCount.value > 0)
@@ -302,6 +303,14 @@ export function useStatus() {
         if (data.senderInfo) senderInfo.value = data.senderInfo
       }
       await fetchStatus()
+      // 收发服务刚启动：后端会延迟探测互联更新，这里轮询等待其结果并按需弹窗。
+      if (action === 'start') {
+        for (let i = 0; i < 24; i++) {
+          await pollPeerAutoUpdate()
+          if (update.value.dialogVisible || !update.value.checking) break
+          await new Promise(resolve => setTimeout(resolve, 500))
+        }
+      }
     } catch (error) {
       apiOk.value = false
     } finally {
@@ -649,6 +658,33 @@ export function useStatus() {
     update.value.peerVersion = data.peerVersion || ''
     update.value.peerHost = data.peerHost || ''
     update.value.checkError = data.checkError || ''
+    update.value.peerAutoDetected = Boolean(data.peerAutoDetected)
+  }
+
+  /**
+   * 互联更新由收发服务启动后延迟探测，结果可能晚于启动检查到达。
+   * 仅在后端标记为自动探测、确认有更新且该版本尚未弹窗时提示，避免重复弹窗或干扰手动检查。
+   */
+  function maybeShowPeerAutoDialog(data) {
+    if (!data || !data.peerAutoDetected || !data.hasUpdate || data.origin !== 'peer') return
+    const version = data.latestVersion || ''
+    if (!version || version === peerAutoDialogShownVersion) return
+    if (update.value.dialogVisible) return
+    peerAutoDialogShownVersion = version
+    applyUpdateCheck(data)
+    update.value.statusMessage = `发现互联设备 ${data.peerName || ''} 的新版本 ${data.latestVersion}`
+    update.value.dialogVisible = true
+  }
+
+  /** 拉取一次更新状态，供 5 秒轮询感知延迟到达的互联更新结果。 */
+  async function pollPeerAutoUpdate() {
+    try {
+      const response = await fetch('/api/update/status', { cache: 'no-store' })
+      if (!response.ok) return
+      maybeShowPeerAutoDialog(await response.json())
+    } catch {
+      // 轮询失败不影响主状态流，下一轮继续。
+    }
   }
 
   /** 合并后端下载进度快照。 */
@@ -732,10 +768,13 @@ export function useStatus() {
           continue
         }
         if (data.hasUpdate) {
-          update.value.statusMessage = data.origin === 'peer'
-            ? `发现互联设备 ${data.peerName || ''} 的新版本 ${data.latestVersion}`
-            : `发现新版本 ${data.latestVersion}`
-          update.value.dialogVisible = true
+          if (data.origin === 'peer') {
+            // 互联更新只认服务启动后自动探测的结果，避免启动即查或手动检查重复弹窗。
+            maybeShowPeerAutoDialog(data)
+          } else {
+            update.value.statusMessage = `发现新版本 ${data.latestVersion}`
+            update.value.dialogVisible = true
+          }
         }
         return
       } catch (error) {

@@ -108,10 +108,24 @@ public static class Program
                 // 收发启停状态持久化：HTTP 与托盘两条启停路径都经包装委托落盘，下次启动自动恢复。
                 UiState restored = uiState.Load();
                 void PersistRunning() => uiState.UpdateRunning(sender.IsRunning, receiver.IsRunning);
-                bool StartReceiverPersisted() { bool ok = receiver.Start(); PersistRunning(); return ok; }
+                // 互联更新只在收发服务真正启动后才调度一次探测：外网检查仍在启动时立即执行，二者互不干扰。
+                bool StartReceiverPersisted()
+                {
+                    bool ok = receiver.Start();
+                    PersistRunning();
+                    if (ok) updateService.SchedulePeerCheck();
+                    return ok;
+                }
                 void StopReceiverPersisted() { receiver.Stop(); PersistRunning(); }
-                bool StartSenderPersisted() { bool ok = sender.Start(); PersistRunning(); return ok; }
+                bool StartSenderPersisted()
+                {
+                    bool ok = sender.Start();
+                    PersistRunning();
+                    if (ok) updateService.SchedulePeerCheck();
+                    return ok;
+                }
                 void StopSenderPersisted() { sender.Stop(); PersistRunning(); }
+                bool autoStartedService = false;
                 if (restored.ReceiverRunning)
                 {
                     // 快速重启时 47831 可能尚未完全释放，Start 内部捕获 SocketException 返回 false；
@@ -123,13 +137,17 @@ public static class Program
                         if (!receiver.IsRunning)
                             Thread.Sleep(400 * (attempt + 1));
                     }
+                    autoStartedService = receiver.IsRunning;
                 }
                 if (restored.SenderRunning)
                 {
                     try { sender.Start(); }
                     catch (Exception ex) { Console.Error.WriteLine($"[ui] 恢复发送端失败：{ex.Message}"); }
+                    autoStartedService = autoStartedService || sender.IsRunning;
                 }
                 PersistRunning();
+                // 自动恢复成功后同样触发一次互联探测；进程级去重保证不重复检查。
+                if (autoStartedService) updateService.SchedulePeerCheck();
 
                 using StatusApi api = new(apiPort, assets.WebRoot,
                     () => receiver.IsRunning,
