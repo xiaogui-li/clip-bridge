@@ -13,11 +13,11 @@ namespace ClipBridge;
 /// <since>2026-11-30 09:59:40</since>
 public static class Program
 {
-    /// <summary>程序主入口，解析参数并分发到对应角色；UI 模式从生效存储目录加载持久化配置，并向状态接口与托盘菜单注入收发、截图和开机自启动委托。同步入口确保 [STAThread] 对 WinForms/WebView2 生效。</summary>
+    /// <summary>程序主入口，解析参数并分发到对应角色；UI 模式从生效存储目录加载持久化配置，并向状态接口与托盘菜单注入收发、截图和开机自启动委托，同时把发送端图片回传委托注入本地截图服务。同步入口确保 [STAThread] 对 WinForms/WebView2 生效。</summary>
     /// <param name="args">命令行参数。</param>
     /// <returns>退出码：0 正常，非 0 表示参数或运行错误。</returns>
     /// <author>xiaogui</author>
-    /// <since>2026-12-01 12:44:06</since>
+    /// <since>2026-12-01 17:53:30</since>
     [STAThread]
     public static int Main(string[] args)
     {
@@ -93,8 +93,9 @@ public static class Program
                 };
                 using ReceiverHost receiver = new(settings.ReceiverPort, () => settings.ReceiverKey);
                 using SenderHost sender = new(settings);
-                // 本地截图服务与发送端解耦：UI 进程启动即常驻，截图写入本机剪贴板或另存文件。
-                using LocalScreenshotService screenshot = new(settings);
+                // 本地截图服务 UI 进程启动即常驻：截图先写本机剪贴板，发送端运行时经注入的委托把同一张 PNG 回传远端。
+                // 回传与否由 sender.IsRunning 决定，失败在 SenderHost.TrySendImage 内吞掉，不影响本地剪贴板。
+                using LocalScreenshotService screenshot = new(settings, sender.TrySendImage);
                 screenshot.Start();
                 // 文件传输功能暂已停用：不再启动增强粘贴服务（原生剪贴板文件标记/回连拉取链路整条关闭）。
                 // 底层 FileTransferService / EnhancedPasteHost 代码保留，便于后续接入自建剪贴板时恢复。

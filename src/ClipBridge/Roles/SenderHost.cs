@@ -8,10 +8,11 @@ namespace ClipBridge.Roles;
 /// 可后台启停的发送端宿主：UI 模式下由页面控制启动/停止，
 /// 在专用 STA 线程注册全局热键并轮询消息，热键触发时发送剪贴板文本。
 /// 目标 IP 与密钥从 AppSettings 读取，配置变更经 Stop→Start 后生效。
-/// 与命令行 SenderRole.RunHotkey 共用热键封装、心跳与发送逻辑。
+/// 与命令行 SenderRole.RunHotkey 共用热键封装、心跳与发送逻辑；
+/// 另提供 TrySendImage 供本地截图服务在发送端运行时把 PNG 回传本机接收端。
 /// </summary>
 /// <author>xiaogui</author>
-/// <since>2026-11-30 11:20:26</since>
+/// <since>2026-12-01 17:53:20</since>
 public sealed class SenderHost : IDisposable
 {
     private const int SenderHotKeyId = 2;
@@ -97,6 +98,35 @@ public sealed class SenderHost : IDisposable
         _thread = null;
         Console.WriteLine("[sender-host] 已停止");
         TransferLog.Send("发送端已停止");
+    }
+
+    /// <summary>
+    /// 在本地截图服务完成截图后，若发送端正在运行则把 PNG 经图片载荷链路回传本机接收端。
+    /// 使用发送端启动时读取的目标与密钥快照，避免并发改配置造成发送目标漂移；
+    /// 任何异常都在此吞掉并记录日志，保证不影响截图写本地剪贴板的主流程。
+    /// </summary>
+    /// <param name="png">PNG 编码的图片字节。</param>
+    /// <returns>回传是否成功（发送端未运行或发送失败均返回 false，失败详情见日志）。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 17:53:28</since>
+    public bool TrySendImage(byte[] png)
+    {
+        ArgumentNullException.ThrowIfNull(png);
+        if (!IsRunning) return false;
+        string host = _host;
+        int port = _port;
+        string key = _key;
+        try
+        {
+            SenderRole.SendImageAsync(host, port, key, png).GetAwaiter().GetResult();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[sender-host] 截图回传本机失败：{ex.Message}");
+            TransferLog.Send($"截图回传本机失败：{ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>
