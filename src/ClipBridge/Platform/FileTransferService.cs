@@ -126,6 +126,7 @@ public static class FileTransferService
     /// <summary>
     /// 发送端热键捕获到文件列表后调用：递归展开目录生成清单，先向接收端发轻量标记，
     /// 标记不含文件内容也不预哈希。清单项以选中项的共同父目录为根保留相对结构。
+    /// 展开后无有效条目时写日志说明原因，不再静默返回。
     /// </summary>
     /// <param name="host">接收端主机。</param>
     /// <param name="port">接收端端口。</param>
@@ -133,12 +134,17 @@ public static class FileTransferService
     /// <param name="paths">剪贴板中的文件或文件夹绝对路径。</param>
     /// <param name="senderId">本发送端标识。</param>
     /// <author>xiaogui</author>
-    /// <since>2026-12-01 02:02:10</since>
+    /// <since>2026-12-01 09:21:21</since>
     public static async Task SendOfferAsync(string host, int port, string key, IReadOnlyList<string> paths, string senderId)
     {
         ArgumentNullException.ThrowIfNull(paths);
         List<FileMetaEntry> entries = BuildEntries(paths);
-        if (entries.Count == 0) return;
+        if (entries.Count == 0)
+        {
+            Console.Error.WriteLine($"[file-offer] 剪贴板有 {paths.Count} 个路径但展开后无有效文件：{string.Join(" | ", paths)}");
+            TransferLog.Send($"文件标记未发送：{paths.Count} 个路径均不可访问或为空目录（{string.Join(" | ", paths)}）");
+            return;
+        }
 
         FileOfferPayload offer = new()
         {

@@ -129,22 +129,28 @@ public sealed class EnhancedPasteHost : IDisposable
         }
     }
 
-    /// <summary>执行一次增强粘贴：解析前台目录，有标记则按需拉取，否则普通 Ctrl+V。</summary>
+    /// <summary>
+    /// 执行一次增强粘贴：解析前台目录，有标记则按需拉取，否则普通 Ctrl+V。
+    /// 关键分支同时写入落盘日志，避免 UI 模式下控制台不可见导致文件传输"不好用但日志无异常"。
+    /// </summary>
     /// <author>xiaogui</author>
-    /// <since>2026-12-01 02:04:16</since>
+    /// <since>2026-12-01 09:21:39</since>
     private void Trigger()
     {
         string? target = ForegroundTargetLocator.Resolve();
         object? offer = FileTransferService.CurrentOffer();
+        TransferLog.Receive($"增强粘贴热键触发：前台目录 {target ?? "（非资源管理器/桌面）"}，文件标记 {(offer is null ? "无" : "有")}");
         if (target is not null && offer is not null)
         {
             Console.WriteLine($"[paste-host] 增强粘贴：检测到文件标记，目标目录 {target}");
             FileTransferService.PullOutcome outcome = FileTransferService.PullAsync(target, _getKey).GetAwaiter().GetResult();
             Console.WriteLine($"[paste-host] 拉取结果：{outcome.Message}");
+            TransferLog.Receive($"增强粘贴拉取至 {target}：{outcome.Message}");
             return;
         }
         ClipboardShortcut.PasteSelection();
         Console.WriteLine("[paste-host] 无文件标记或前台非文件位置，已执行普通粘贴");
+        TransferLog.Receive("无文件标记或前台非文件位置，增强粘贴已退化为普通 Ctrl+V");
     }
 
     /// <summary>释放资源。</summary>
