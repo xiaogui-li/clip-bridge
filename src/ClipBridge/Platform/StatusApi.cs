@@ -13,6 +13,11 @@ namespace ClipBridge.Platform;
 /// <since>2026-11-30 16:05:22</since>
 public sealed class StatusApi : IDisposable
 {
+    /// <summary>侧栏 Gitee 图标打开的项目主页，固定地址避免外部输入跳转到任意站点。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 15:30:18</since>
+    private const string GiteeProjectUrl = "https://gitee.com/li-zeye/clip-bridge";
+
     private readonly HttpListener _listener = new();
     private readonly string _webRoot;
     private readonly Func<bool>? _isReceiverRunning;
@@ -192,9 +197,9 @@ public sealed class StatusApi : IDisposable
         }
     }
 
-    /// <summary>处理单个请求：API 返回 JSON，其余返回静态文件；状态接口用单次快照保证计数与列表一致，同时输出接入的发送端列表与发送端视角下的接收端列表，并附带配置、传输统计、存储目录状态与开机自启动状态；另提供日志预览、打开日志目录、界面状态读写、热键校验/保存、开机自启动读写与应用退出/收起托盘接口。</summary>
+    /// <summary>处理单个请求：API 返回 JSON，其余返回静态文件；状态接口用单次快照保证计数与列表一致，同时输出按 IP 去重的发送端列表与发送端视角下的接收端列表，并附带配置、传输统计、存储目录状态与开机自启动状态；另提供日志预览、打开日志目录、界面状态读写、热键校验/保存、开机自启动读写、Gitee 项目跳转与应用退出/收起托盘接口。</summary>
     /// <author>xiaogui</author>
-    /// <since>2026-12-01 12:43:41</since>
+    /// <since>2026-12-01 15:30:19</since>
     private async Task HandleAsync(HttpListenerContext ctx)
     {
         try
@@ -464,6 +469,12 @@ public sealed class StatusApi : IDisposable
             {
                 // 单实例唤醒：把已运行实例的窗口调回前台，供二次启动的进程调用。
                 _showApp?.Invoke();
+                await WriteJsonAsync(ctx, new { ok = true }).ConfigureAwait(false);
+            }
+            else if (path == "/api/app/open-gitee" && ctx.Request.HttpMethod == "GET")
+            {
+                // 交给系统默认浏览器打开，避免 WebView2 内跳转覆盖本地应用页面。
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(GiteeProjectUrl) { UseShellExecute = true });
                 await WriteJsonAsync(ctx, new { ok = true }).ConfigureAwait(false);
             }
             else

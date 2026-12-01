@@ -1,9 +1,9 @@
 <script setup>
 /**
- * 可折叠侧边菜单：首页 / 发送端配置 / 接收端配置 / 设置。
+ * 可折叠侧边菜单：首页 / 发送端配置 / 接收端配置 / 设置，底部提供 Gitee 项目入口。
  * 展开宽度与折叠状态由父组件从存储目录读入，变更时通过 persist 事件回写。
  * @author xiaogui
- * @since 2026-11-30 16:05:47
+ * @since 2026-12-01 15:31:05
  */
 import { computed, onUnmounted, ref } from 'vue'
 
@@ -127,6 +127,21 @@ onUnmounted(() => {
 function go(key) {
   emit('navigate', key)
 }
+
+/**
+ * 通过本地状态 API 调用系统默认浏览器打开 Gitee 项目；
+ * 请求失败时退回新窗口打开，避免 WebView2 内跳转覆盖应用页面。
+ * @author xiaogui
+ * @since 2026-12-01 15:31:07
+ */
+async function openGitee() {
+  try {
+    const response = await fetch('/api/app/open-gitee')
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  } catch {
+    window.open('https://gitee.com/li-zeye/clip-bridge', '_blank', 'noopener')
+  }
+}
 </script>
 
 <template>
@@ -167,7 +182,22 @@ function go(key) {
       </button>
     </nav>
 
-    <div v-if="!collapsed" class="foot">CLIPBRIDGE · v1</div>
+    <div class="footer">
+      <a
+        class="gitee-link"
+        href="https://gitee.com/li-zeye/clip-bridge"
+        target="_blank"
+        rel="noopener noreferrer"
+        :title="collapsed ? 'Gitee 项目' : '在 Gitee 上查看项目'"
+        @click.prevent="openGitee"
+      >
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M11.984 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.016 0zm6.09 5.333c.328 0 .593.266.592.593v1.482a.594.594 0 0 1-.593.592H9.777c-.982 0-1.778.796-1.778 1.778v5.63c0 .327.266.592.593.592h5.63c.982 0 1.778-.796 1.778-1.778v-.296a.593.593 0 0 0-.592-.593h-4.15a.592.592 0 0 1-.592-.592v-1.482a.593.593 0 0 1 .593-.592h6.815c.327 0 .593.265.593.592v3.408a4 4 0 0 1-4 4H5.926a.593.593 0 0 1-.593-.593V9.778a4.444 4.444 0 0 1 4.445-4.444h8.296Z" />
+        </svg>
+        <span v-if="!collapsed">Gitee</span>
+      </a>
+      <div v-if="!collapsed" class="foot">CLIPBRIDGE · v1</div>
+    </div>
     <div
       v-if="!collapsed"
       class="resizer"
@@ -217,7 +247,17 @@ function go(key) {
 .nav-item.active { color: var(--color-secondary); background: #16A34A22; border-color: #16A34A55; }
 .collapsed .nav-item { justify-content: center; padding: 10px; }
 .collapsed .nav-label, .collapsed .collapse-text, .collapsed .foot { display: none; }
-.foot { margin-top: auto; font-family: var(--font-head); font-size: 10px; color: #475569; text-align: center; letter-spacing: 1px; }
+.footer { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+.gitee-link {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px; border-radius: 8px; text-decoration: none;
+  color: var(--color-muted-foreground); font-family: var(--font-head); font-size: 13px;
+  transition: background 150ms ease, color 150ms ease;
+}
+.gitee-link svg { width: 18px; height: 18px; flex: 0 0 auto; }
+.gitee-link:hover { color: #F87171; background: #C71D231A; }
+.collapsed .gitee-link { justify-content: center; padding: 10px; }
+.foot { font-family: var(--font-head); font-size: 10px; color: #475569; text-align: center; letter-spacing: 1px; }
 .resizer {
   position: absolute; right: -3px; top: 0; bottom: 0; width: 6px;
   cursor: col-resize; z-index: 3;
