@@ -132,7 +132,7 @@ async function applyAutoStart() {
   <div class="page">
     <AppHeader
       title="设置"
-      sub="修改固化配置的存储目录，避免解压升级覆盖后丢失密钥与 IP"
+      sub="修改固化配置的存储目录"
       :api-ok="status.apiOk"
       :last-update="status.lastUpdate"
     />
@@ -175,7 +175,7 @@ async function applyAutoStart() {
 
     <section class="card">
       <h2>快捷键</h2>
-      <p class="hint">复制快捷键模拟 Ctrl+C：把选中的文本回传本机并写入剪贴板（需启动发送端）。截图快捷键弹出微信式选区，确定后把图片放入本机剪贴板，下载则另存为文件。文件传输功能暂已停用。</p>
+      <p class="hint">复制快捷键模拟 Ctrl+C：把选中的文本回传本机并写入剪贴板（需启动发送端）。截图快捷键弹出微信式选区，确定后把图片放入本机剪贴板，下载则另存为文件。</p>
       <div class="hotkey-grid">
         <div class="field">
           <span>复制快捷键</span>
@@ -227,7 +227,6 @@ async function applyAutoStart() {
 
     <section class="card">
       <h2>开机自启动</h2>
-      <p class="hint">登录 Windows 时自动启动 ClipBridge；收发服务按已保存的运行状态恢复。只修改当前用户的启动项，不影响其他账户。托盘右键菜单也可切换，点击后菜单保持打开。</p>
       <div class="close-options">
         <label>
           <input v-model="autoStartForm" type="checkbox" :disabled="status.autoStartSaving" @change="applyAutoStart" />
@@ -285,7 +284,6 @@ async function applyAutoStart() {
           </button>
         </div>
       </div>
-      <p class="hint">“浏览…”会打开 Windows 目录选择框；也可以直接在输入框粘贴路径。</p>
       <div class="actions">
         <button class="primary" type="button" :disabled="status.savingStorage" @click="apply">
           {{ status.savingStorage ? '迁移中…' : '应用并迁移' }}

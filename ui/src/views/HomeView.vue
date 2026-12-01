@@ -85,7 +85,6 @@ const receiverPort = computed(() => props.status.config?.receiverPort || 47831)
           <span class="hero-status"><span class="pulse"></span>{{ overall.text }}</span>
         </div>
         <h1 class="hero-title">运行总览</h1>
-        <p class="hero-sub">本机承担接收端，云桌面运行发送端；复制的文本/图片回写本机剪贴板，截图快捷键弹出选区并回写本机剪贴板。</p>
         <div class="hero-metrics">
           <div class="hero-metric">
             <span>在线发送端</span>
