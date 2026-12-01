@@ -55,13 +55,23 @@ public static class UiRole
     private static Action? _stopSender;
     private static Action? _captureScreenshot;
 
-    /// <summary>注入托盘菜单快捷开关所需的服务委托。</summary>
+    /// <summary>查询开机自启动是否指向当前 exe 的委托。</summary>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 21:45:04</since>
+    /// <since>2026-12-01 12:43:47</since>
+    private static Func<bool>? _isAutoStartEnabled;
+
+    /// <summary>修改开机自启动状态的委托。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 12:43:48</since>
+    private static Func<bool, object?>? _setAutoStart;
+
+    /// <summary>注入托盘菜单快捷开关所需的服务委托，含收发、截图与开机自启动。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 12:43:50</since>
     public static void ConfigureTrayActions(
         Func<bool> isReceiverRunning, Action startReceiver, Action stopReceiver,
         Func<bool> isSenderRunning, Action startSender, Action stopSender,
-        Action captureScreenshot)
+        Action captureScreenshot, Func<bool> isAutoStartEnabled, Func<bool, object?> setAutoStart)
     {
         _isReceiverRunning = isReceiverRunning;
         _startReceiver = startReceiver;
@@ -70,6 +80,8 @@ public static class UiRole
         _startSender = startSender;
         _stopSender = stopSender;
         _captureScreenshot = captureScreenshot;
+        _isAutoStartEnabled = isAutoStartEnabled;
+        _setAutoStart = setAutoStart;
     }
 
     /// <summary>标记 UI 窗口已进入消息循环。</summary>
@@ -316,9 +328,9 @@ public static class UiRole
         });
     }
 
-    /// <summary>在光标处弹出自绘深色托盘菜单，含收发快捷开关、截图、设置与退出。</summary>
+    /// <summary>在光标处弹出自绘深色托盘菜单，含收发与自启动快捷开关、截图、设置与退出。</summary>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 21:40:12</since>
+    /// <since>2026-12-01 12:43:53</since>
     private static void ShowTrayMenu()
     {
         if (_trayMenu is { IsDisposed: false })
@@ -338,6 +350,11 @@ public static class UiRole
             iconDotColor: () => StateDotColor(_isReceiverRunning?.Invoke() ?? false),
             keepOpen: true);
         menu.AddSeparator();
+        // 自启动开关同样保持菜单打开，右侧状态实时读取注册表，便于连续切换。
+        menu.AddItem("开机自启动", ToggleAutoStart, iconKind: 6,
+            stateText: () => StateText(_isAutoStartEnabled?.Invoke() ?? false),
+            stateColor: () => StateColor(_isAutoStartEnabled?.Invoke() ?? false),
+            keepOpen: true);
         menu.AddItem("截图", () => _captureScreenshot?.Invoke(), iconKind: 4);
         menu.AddItem("设置", ShowSettingsPage, iconKind: 5);
         menu.AddSeparator();
@@ -371,6 +388,15 @@ public static class UiRole
             _stopReceiver?.Invoke();
         else
             _startReceiver?.Invoke();
+    }
+
+    /// <summary>反转开机自启动状态；当前状态每次从注册表读取，避免菜单与实际值不同步。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 12:43:56</since>
+    private static void ToggleAutoStart()
+    {
+        bool enabled = _isAutoStartEnabled?.Invoke() ?? false;
+        _setAutoStart?.Invoke(!enabled);
     }
 
     /// <summary>唤出窗口并切到设置页，前端通过 window.__clipbridgeNavigate 暴露导航入口。</summary>

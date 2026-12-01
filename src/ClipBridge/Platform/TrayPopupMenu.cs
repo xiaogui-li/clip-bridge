@@ -91,14 +91,14 @@ internal sealed class TrayPopupMenu : Form
     /// <summary>添加一个可点击菜单项。</summary>
     /// <param name="text">显示文字。</param>
     /// <param name="onClick">点击回调。</param>
-    /// <param name="iconKind">图标类型：0=窗口，1=退出，2=发送端，3=接收端，4=截图，5=设置。</param>
+    /// <param name="iconKind">图标类型：0=窗口，1=退出，2=发送端，3=接收端，4=截图，5=设置，6=开机自启动。</param>
     /// <param name="danger">是否使用危险色文字。</param>
     /// <param name="stateText">右侧状态文字提供器，每次重绘读取实时值，如"已开启"。</param>
     /// <param name="stateColor">右侧状态文字颜色提供器。</param>
     /// <param name="iconDotColor">图标右下角状态圆点颜色提供器（发送/接收箭头用）。</param>
     /// <param name="keepOpen">点击后是否保持菜单打开（用于收发开关连续切换）。</param>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 22:24:00</since>
+    /// <since>2026-12-01 12:43:59</since>
     public void AddItem(string text, Action onClick, int iconKind = 0, bool danger = false,
         Func<string>? stateText = null, Func<Color>? stateColor = null, bool keepOpen = false,
         Func<Color>? iconDotColor = null)
@@ -292,6 +292,15 @@ internal sealed class TrayPopupMenu : Form
         }
     }
 
+    /// <summary>按类型绘制菜单图标：窗口、退出、收发箭头、截图、设置与开机自启动。</summary>
+    /// <param name="g">绘图上下文。</param>
+    /// <param name="kind">图标类型，取值见 AddItem。</param>
+    /// <param name="x">图标左上角 X 坐标。</param>
+    /// <param name="y">图标左上角 Y 坐标。</param>
+    /// <param name="color">线条颜色。</param>
+    /// <param name="dotColor">收发箭头右下角的状态圆点颜色，可为空。</param>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 12:44:02</since>
     private static void DrawIcon(Graphics g, int kind, int x, int y, Color color, Color? dotColor = null)
     {
         using Pen pen = new(color, 1.4f);
@@ -330,6 +339,12 @@ internal sealed class TrayPopupMenu : Form
                 g.DrawLine(pen, x + 8, y + 13, x + 8, y + 15);
                 g.DrawLine(pen, x + 1, y + 8, x + 3, y + 8);
                 g.DrawLine(pen, x + 13, y + 8, x + 15, y + 8);
+                break;
+            case 6:
+                // 开机自启动：时钟（圆环 + 指针），表示随系统登录自动运行
+                g.DrawEllipse(pen, x + 2, y + 2, 12, 12);
+                g.DrawLine(pen, x + 8, y + 4, x + 8, y + 8);
+                g.DrawLine(pen, x + 8, y + 8, x + 11, y + 8);
                 break;
             default:
                 // 窗口：外框 + 标题栏

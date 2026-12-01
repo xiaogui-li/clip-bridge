@@ -4,14 +4,17 @@
  * 目录指针保存在用户目录，解压覆盖安装目录不会影响这里的设置；
  * 热键保存前由后端校验格式、互冲与系统占用。
  * @author xiaogui
- * @since 2026-11-30 17:53:10
+ * @since 2026-12-01 12:44:22
  */
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import AppHeader from '../components/AppHeader.vue'
 import HotkeyRecorder from '../components/HotkeyRecorder.vue'
 import MarkdownContent from '../components/MarkdownContent.vue'
 
 const props = defineProps({ status: { type: Object, required: true } })
+
+// 自启动用本地表单承接勾选，失败时回滚，避免轮询前显示错误状态。
+const autoStartForm = ref(false)
 
 const isPeerUpdate = computed(() =>
   props.status.update?.origin === 'peer' || props.status.updateProgress?.origin === 'peer')
@@ -61,6 +64,12 @@ watch(
   { immediate: true }
 )
 
+watch(
+  () => props.status.autoStartEnabled,
+  value => { autoStartForm.value = !!value },
+  { immediate: true }
+)
+
 /**
  * 提交目录切换请求；成功后清空旧提示，由后端结果决定重启提示。
  * @author xiaogui
@@ -105,6 +114,17 @@ function onHotkeyInput() {
  */
 function applyCloseBehavior() {
   props.status.saveCloseBehavior(Number(props.status.closeBehaviorForm))
+}
+
+/**
+ * 提交开机自启动开关；后端写入失败时把勾选回滚到实际状态。
+ * @author xiaogui
+ * @since 2026-12-01 12:44:25
+ */
+async function applyAutoStart() {
+  const target = autoStartForm.value
+  const ok = await props.status.setAutoStart(target)
+  if (!ok) autoStartForm.value = !target
 }
 </script>
 
@@ -155,7 +175,7 @@ function applyCloseBehavior() {
 
     <section class="card">
       <h2>快捷键</h2>
-      <p class="hint">复制快捷键模拟 Ctrl+C：选中文本/图片回传本机；选中文件/文件夹只发送轻量标记（需启动发送端）。截图快捷键弹出微信式选区，确定后把图片放入本机剪贴板，下载则另存为文件。增强粘贴快捷键在资源管理器/桌面按下时，若有文件标记则把文件直接拉到当前目录；其他位置或没有标记时退化为普通 Ctrl+V。</p>
+      <p class="hint">复制快捷键模拟 Ctrl+C：把选中的文本回传本机并写入剪贴板（需启动发送端）。截图快捷键弹出微信式选区，确定后把图片放入本机剪贴板，下载则另存为文件。文件传输功能暂已停用。</p>
       <div class="hotkey-grid">
         <div class="field">
           <span>复制快捷键</span>
@@ -169,14 +189,6 @@ function applyCloseBehavior() {
           <span>截图快捷键</span>
           <HotkeyRecorder
             v-model="status.hotkeyForm.screenshotHotkey"
-            placeholder="点击后按下组合键"
-            @change="onHotkeyInput"
-          />
-        </div>
-        <div class="field">
-          <span>增强粘贴快捷键</span>
-          <HotkeyRecorder
-            v-model="status.hotkeyForm.pasteHotkey"
             placeholder="点击后按下组合键"
             @change="onHotkeyInput"
           />
@@ -195,7 +207,7 @@ function applyCloseBehavior() {
       </p>
       <p v-if="status.hotkeyMessage" class="ok">{{ status.hotkeyMessage }}</p>
       <p v-if="status.hotkeyError" class="error">{{ status.hotkeyError }}</p>
-      <p class="warn-text">点击输入框后直接按下组合键即可录入，Esc 取消录制；支持 Ctrl / Alt / Shift 组合字母或数字键。保存时会自动检查三个快捷键是否重复、是否被系统或其他程序占用；修改后立即生效，无需重启应用。</p>
+      <p class="warn-text">点击输入框后直接按下组合键即可录入，Esc 取消录制；支持 Ctrl / Alt / Shift 组合字母或数字键。保存时会自动检查两个快捷键是否重复、是否被系统或其他程序占用；修改后立即生效，无需重启应用。</p>
     </section>
 
     <section class="card">
@@ -211,6 +223,19 @@ function applyCloseBehavior() {
       </div>
       <p v-if="status.closeBehaviorMessage" class="ok">{{ status.closeBehaviorMessage }}</p>
       <p v-if="status.closeBehaviorError" class="error">{{ status.closeBehaviorError }}</p>
+    </section>
+
+    <section class="card">
+      <h2>开机自启动</h2>
+      <p class="hint">登录 Windows 时自动启动 ClipBridge；收发服务按已保存的运行状态恢复。只修改当前用户的启动项，不影响其他账户。托盘右键菜单也可切换，点击后菜单保持打开。</p>
+      <div class="close-options">
+        <label>
+          <input v-model="autoStartForm" type="checkbox" :disabled="status.autoStartSaving" @change="applyAutoStart" />
+          <span>登录 Windows 时自动启动</span>
+        </label>
+      </div>
+      <p v-if="status.autoStartMessage" class="ok">{{ status.autoStartMessage }}</p>
+      <p v-if="status.autoStartError" class="error">{{ status.autoStartError }}</p>
     </section>
 
     <section class="card">
@@ -298,7 +323,7 @@ function applyCloseBehavior() {
 .hotkey-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 14px; }
 .close-options { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
 .close-options label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--color-foreground); cursor: pointer; }
-.close-options input[type="radio"] { accent-color: var(--color-secondary); width: 15px; height: 15px; }
+.close-options input[type="radio"], .close-options input[type="checkbox"] { accent-color: var(--color-secondary); width: 15px; height: 15px; }
 .check { margin-top: 12px; font-size: 12px; }
 .check.ok { color: var(--color-secondary); }
 .check.error { color: #F87171; }

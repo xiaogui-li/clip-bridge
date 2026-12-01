@@ -85,7 +85,7 @@ const receiverPort = computed(() => props.status.config?.receiverPort || 47831)
           <span class="hero-status"><span class="pulse"></span>{{ overall.text }}</span>
         </div>
         <h1 class="hero-title">运行总览</h1>
-        <p class="hero-sub">本机承担接收端，云桌面运行发送端；文本/图片回写本机剪贴板，文件/文件夹先标记、再在本机增强粘贴到当前目录。</p>
+        <p class="hero-sub">本机承担接收端，云桌面运行发送端；复制的文本/图片回写本机剪贴板，截图快捷键弹出选区并回写本机剪贴板。</p>
         <div class="hero-metrics">
           <div class="hero-metric">
             <span>在线发送端</span>
@@ -105,29 +105,6 @@ const receiverPort = computed(() => props.status.config?.receiverPort || 47831)
           </div>
         </div>
       </div>
-    </section>
-
-    <section v-if="status.fileOffer || status.fileTransfer?.active || status.fileTransfer?.phase === 'done' || status.fileTransfer?.phase === 'error' || status.fileTransfer?.phase === 'cancelled'" class="section">
-      <div class="section-head">
-        <h2>文件标记与增强粘贴</h2>
-        <button v-if="status.fileTransfer?.active" type="button" class="cancel-btn" @click="status.cancelFileTransfer">取消传输</button>
-      </div>
-      <article class="card file-card">
-        <div class="file-head">
-          <span class="file-tag">当前标记</span>
-          <span v-if="status.fileOffer" class="file-offer">{{ status.fileOffer.machineName }} · {{ status.fileOffer.fileCount }} 个文件 · {{ formatBytes(status.fileOffer.totalBytes) }}</span>
-          <span v-else class="file-offer muted">无文件标记（复制文本/图片会清除标记）</span>
-        </div>
-        <div v-if="status.fileTransfer?.active || status.fileTransfer?.phase === 'done' || status.fileTransfer?.phase === 'error' || status.fileTransfer?.phase === 'cancelled'" class="file-progress">
-          <div class="progress-line"><div class="progress-fill" :style="{ width: (status.fileTransfer.percent || 0) + '%' }"></div></div>
-          <div class="progress-meta">
-            <span>{{ status.fileTransfer.message || status.fileTransfer.phase }} {{ status.fileTransfer.percent }}%</span>
-            <span v-if="status.fileTransfer.fileName">{{ status.fileTransfer.fileName }}</span>
-            <span v-if="status.fileTransfer.targetDirectory">{{ status.fileTransfer.targetDirectory }}</span>
-          </div>
-        </div>
-        <p class="file-hint">在资源管理器或桌面按增强粘贴快捷键（设置页可改），文件直接拉到当前目录；其他位置或没有标记时按普通 Ctrl+V 粘贴。</p>
-      </article>
     </section>
 
     <section class="section">

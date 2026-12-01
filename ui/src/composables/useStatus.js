@@ -4,7 +4,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
  * 服务状态轮询与控制逻辑：封装接收端/发送端状态、API 请求、定时器与加载态。
  * 展示组件只消费返回值，不关心请求细节。
  * @author xiaogui
- * @since 2026-11-30 16:05:45
+ * @since 2026-12-01 12:44:09
  */
 export function useStatus() {
   const senders = ref([])
@@ -60,12 +60,6 @@ export function useStatus() {
   const receiverPortError = ref('')
   const receiverPortMessage = ref('')
   const hotkeyForm = ref({ hotkey: '', screenshotHotkey: '', pasteHotkey: '' })
-  // 文件标记与增强粘贴进度：标记来自发送端复制文件，进度在本机增强粘贴触发拉取后回填。
-  const fileOffer = ref(null)
-  const fileTransfer = ref({
-    active: false, phase: 'idle', percent: 0, receivedBytes: 0, totalBytes: 0,
-    fileName: '', targetDirectory: '', message: '', error: '', cancelled: false
-  })
   const hotkeyCheck = ref({ ok: true, message: '', conflicts: [] })
   const checkingHotkeys = ref(false)
   const savingHotkeys = ref(false)
@@ -81,6 +75,11 @@ export function useStatus() {
   const closeBehaviorForm = ref(0)
   const closeBehaviorMessage = ref('')
   const closeBehaviorError = ref('')
+  // 开机自启动状态来自后端注册表查询，5 秒轮询会同步托盘侧的修改。
+  const autoStartEnabled = ref(false)
+  const autoStartSaving = ref(false)
+  const autoStartMessage = ref('')
+  const autoStartError = ref('')
   const closeDialogVisible = ref(false)
   let timer = null
   let updatePollTimer = null
@@ -179,6 +178,37 @@ export function useStatus() {
   }
 
   /**
+   * 开启或关闭开机自启动；成功时按后端回传值更新状态，失败时保留错误提示。
+   * @param {boolean} enabled 目标状态
+   * @returns {Promise<boolean>} 请求是否成功
+   * @author xiaogui
+   * @since 2026-12-01 12:44:18
+   */
+  async function setAutoStart(enabled) {
+    autoStartSaving.value = true
+    autoStartMessage.value = ''
+    autoStartError.value = ''
+    try {
+      const response = await fetch('/api/autostart', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled })
+      })
+      if (!response.ok) throw new Error('HTTP ' + response.status)
+      const data = await response.json()
+      if (!data.ok) throw new Error(data.message || '保存失败')
+      autoStartEnabled.value = data.enabled ?? enabled
+      autoStartMessage.value = data.message || (enabled ? '已开启开机自启动' : '已关闭开机自启动')
+      return true
+    } catch (error) {
+      autoStartError.value = '设置失败：' + error.message
+      return false
+    } finally {
+      autoStartSaving.value = false
+    }
+  }
+
+  /**
    * 请求真正退出应用；后端先回响应再异步关闭，避免前端收不到应答。
    * @returns {Promise<boolean>} 请求是否成功
    * @author xiaogui
@@ -213,35 +243,6 @@ export function useStatus() {
     }
   }
 
-  /** 合并后端文件传输进度快照。 */
-  function applyFileTransfer(data) {
-    fileTransfer.value = {
-      active: !!data.active,
-      phase: data.phase || 'idle',
-      percent: Number(data.percent) || 0,
-      receivedBytes: Number(data.receivedBytes) || 0,
-      totalBytes: Number(data.totalBytes) || 0,
-      fileName: data.fileName || '',
-      targetDirectory: data.targetDirectory || '',
-      message: data.message || '',
-      error: data.error || '',
-      cancelled: !!data.cancelled
-    }
-  }
-
-  /** 取消当前文件传输。 */
-  async function cancelFileTransfer() {
-    try {
-      const response = await fetch('/api/file-transfer/cancel', { method: 'POST' })
-      if (!response.ok) throw new Error('HTTP ' + response.status)
-      await fetchStatus()
-      return true
-    } catch (error) {
-      apiOk.value = false
-      return false
-    }
-  }
-
   async function fetchStatus() {
     loading.value = true
     try {
@@ -259,9 +260,7 @@ export function useStatus() {
       if (data.stats) stats.value = data.stats
       if (Array.isArray(data.trend)) trend.value = data.trend
       if (data.storage) storage.value = data.storage
-      if (data.fileOffer) fileOffer.value = data.fileOffer
-      else fileOffer.value = null
-      if (data.fileTransfer) applyFileTransfer(data.fileTransfer)
+      if (typeof data.autoStart === 'boolean') autoStartEnabled.value = data.autoStart
       if (data.config) {
         config.value = data.config
         // 只在首次拿到配置时回填表单，避免 5 秒轮询覆盖用户正在输入的端口或密钥。
@@ -857,7 +856,6 @@ export function useStatus() {
     appVersion, installerFileName, updateMessage,
     update, updateProgress, updateOriginLabel, checkForUpdates, startUpdateDownload, hideUpdateDialog, fetchUpdateProgress,
     hasOnline, newestHeartbeat, receiverRunning, senderRunning, senderInfo, senderDetail, stats, trend,
-    fileOffer, fileTransfer, cancelFileTransfer,
     config, configForm, savingConfig, configError, configMessage,
     receiverPortForm, savingReceiverPort, receiverPortError, receiverPortMessage, saveReceiverPort,
     hotkeyForm, hotkeyCheck, checkingHotkeys, savingHotkeys, hotkeyMessage, hotkeyError, checkHotkeys, saveHotkeys,
@@ -866,6 +864,7 @@ export function useStatus() {
     logs, logsLoading, logsError, fetchLogs, openLogFolder,
     uiState, uiStateLoaded, fetchUiState, saveUiState,
     closeBehaviorForm, closeBehaviorMessage, closeBehaviorError, saveCloseBehavior,
+    autoStartEnabled, autoStartSaving, autoStartMessage, autoStartError, setAutoStart,
     closeDialogVisible, exitApplication, minimizeToTray,
     regeneratingKey, regenerateError, fetchStatus, saveSenderConfig, regenerateReceiverKey,
     startReceiver: () => setService('receiver', 'start'),

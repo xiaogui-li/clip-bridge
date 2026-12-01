@@ -42,7 +42,7 @@ public static class SenderRole
 
     /// <summary>
     /// 命令行热键模式：注册复制与截图两个组合键后常驻轮询消息队列，
-    /// 复制键优先读取剪贴板已有文件并发送轻量标记，无文件时才模拟 Ctrl+C 发送文本；
+    /// 复制键模拟 Ctrl+C 后读取剪贴板文本发送（文件标记链路已停用）；
     /// 截图键弹出选区覆盖层截图并发送图片；Ctrl+C 置退出标志并优雅退出。
     /// </summary>
     /// <param name="host">接收端主机。</param>
@@ -51,7 +51,7 @@ public static class SenderRole
     /// <param name="hotkey">复制热键字符串，形如 Ctrl+Shift+C。</param>
     /// <param name="screenshotHotkey">截图热键字符串，形如 Ctrl+Shift+A。</param>
     /// <author>xiaogui</author>
-    /// <since>2026-12-01 09:20:36</since>
+    /// <since>2026-12-01 12:10:17</since>
     public static void RunHotkey(string host, int port, string key, string hotkey, string screenshotHotkey)
     {
         (uint copyModifiers, uint copyVk) = HotKeyNative.ParseHotKey(hotkey);
@@ -124,36 +124,21 @@ public static class SenderRole
                             }
                             else
                             {
-                                // 先读剪贴板已有文件：用户通常已按 Ctrl+C 复制文件，此时不能再模拟 Ctrl+C，
-                                // 否则前台非资源管理器时会覆盖文件列表，退化成发送残留文本。
-                                string[] files = ClipboardNative.GetFileDropList();
-                                bool simulatedCopy = false;
-                                if (files.Length == 0)
+                                // 文件传输已整体停用：不再读剪贴板文件列表、不发文件标记，只走文本链路。
+                                ClipboardShortcut.CopySelection(out bool clipboardChanged);
+                                Console.WriteLine(clipboardChanged
+                                    ? "[sender] 已模拟 Ctrl+C 复制选中内容"
+                                    : "[sender] 模拟复制未改变剪贴板（可能无选中内容）");
+                                TransferLog.Send($"热键触发：{(clipboardChanged ? "已" : "未")}模拟 Ctrl+C");
+                                string text = ClipboardNative.GetText();
+                                if (string.IsNullOrEmpty(text))
                                 {
-                                    ClipboardShortcut.CopySelection(out bool clipboardChanged);
-                                    simulatedCopy = true;
-                                    Console.WriteLine(clipboardChanged
-                                        ? "[sender] 剪贴板无文件，已模拟 Ctrl+C 复制选中内容"
-                                        : "[sender] 剪贴板无文件且模拟复制未改变剪贴板（可能无选中内容）");
-                                    files = ClipboardNative.GetFileDropList();
-                                }
-                                TransferLog.Send($"热键触发：剪贴板文件 {files.Length} 项，{(simulatedCopy ? "已" : "未")}模拟 Ctrl+C");
-                                if (files.Length > 0)
-                                {
-                                    FileTransferService.SendOfferAsync(host, port, key, files, senderId).GetAwaiter().GetResult();
+                                    Console.WriteLine("[sender] 剪贴板为空，跳过");
+                                    TransferLog.Send("热键触发但剪贴板为空，已跳过");
                                 }
                                 else
                                 {
-                                    string text = ClipboardNative.GetText();
-                                    if (string.IsNullOrEmpty(text))
-                                    {
-                                        Console.WriteLine("[sender] 剪贴板为空，跳过");
-                                        TransferLog.Send("热键触发但剪贴板为空，已跳过");
-                                    }
-                                    else
-                                    {
-                                        SendAsync(host, port, key, text).GetAwaiter().GetResult();
-                                    }
+                                    SendAsync(host, port, key, text).GetAwaiter().GetResult();
                                 }
                             }
                         }

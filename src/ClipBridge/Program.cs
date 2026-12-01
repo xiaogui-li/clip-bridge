@@ -13,11 +13,11 @@ namespace ClipBridge;
 /// <since>2026-11-30 09:59:40</since>
 public static class Program
 {
-    /// <summary>程序主入口，解析参数并分发到对应角色；UI 模式从生效存储目录加载持久化配置，并向状态接口注入发送端视角的接收端列表。同步入口确保 [STAThread] 对 WinForms/WebView2 生效。</summary>
+    /// <summary>程序主入口，解析参数并分发到对应角色；UI 模式从生效存储目录加载持久化配置，并向状态接口与托盘菜单注入收发、截图和开机自启动委托。同步入口确保 [STAThread] 对 WinForms/WebView2 生效。</summary>
     /// <param name="args">命令行参数。</param>
     /// <returns>退出码：0 正常，非 0 表示参数或运行错误。</returns>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 17:21:26</since>
+    /// <since>2026-12-01 12:44:06</since>
     [STAThread]
     public static int Main(string[] args)
     {
@@ -96,10 +96,8 @@ public static class Program
                 // 本地截图服务与发送端解耦：UI 进程启动即常驻，截图写入本机剪贴板或另存文件。
                 using LocalScreenshotService screenshot = new(settings);
                 screenshot.Start();
-                // 增强粘贴服务：UI 进程启动即常驻，资源管理器/桌面有文件标记时按需拉取，否则普通粘贴。
-                // 回连来源端使用本端发送端密钥（两端默认密钥一致，与互联升级相同约定）。
-                using EnhancedPasteHost pasteHost = new(settings.PasteHotkey, () => settings.SenderKey);
-                pasteHost.Start();
+                // 文件传输功能暂已停用：不再启动增强粘贴服务（原生剪贴板文件标记/回连拉取链路整条关闭）。
+                // 底层 FileTransferService / EnhancedPasteHost 代码保留，便于后续接入自建剪贴板时恢复。
                 // 每次界面进程启动即异步检查更新；结果缓存在服务中，页面启动后读取并按需弹窗。
                 // 互联升级回连对端接收端时使用本端发送端密钥（两端默认密钥一致）。
                 UpdateService updateService = new(() => UiRole.ExitApplication(), () => settings.SenderKey);
@@ -125,6 +123,16 @@ public static class Program
                     return ok;
                 }
                 void StopSenderPersisted() { sender.Stop(); PersistRunning(); }
+                /// <summary>把自启动服务的元组结果转成 API 与托盘共用的对象，避免元组被序列化为 Item1/Item2。</summary>
+                /// <param name="enabled">目标状态。</param>
+                /// <returns>含 ok、enabled、message 的结果对象。</returns>
+                /// <author>xiaogui</author>
+                /// <since>2026-12-01 12:44:15</since>
+                object SetAutoStartPersisted(bool enabled)
+                {
+                    (bool ok, bool current, string message) = AutoStartService.SetEnabled(enabled);
+                    return new { ok, enabled = current, message };
+                }
                 bool autoStartedService = false;
                 if (restored.ReceiverRunning)
                 {
@@ -233,7 +241,6 @@ public static class Program
                             screenshot.Stop();
                             screenshot.Start();
                         }
-                        if (changed) pasteHost.UpdateHotkey(settings.PasteHotkey);
                         return new
                         {
                             ok = true,
@@ -243,9 +250,10 @@ public static class Program
                         };
                     },
                                     // 截图服务常驻，其热键始终算作自身已注册；复制热键仅发送端运行时计入。
+                                    // 增强粘贴服务已停用，其热键不再计入自身占用。
                                     () =>
                                     {
-                                        List<string> own = [settings.ScreenshotHotkey, settings.PasteHotkey];
+                                        List<string> own = [settings.ScreenshotHotkey];
                                         if (sender.IsRunning)
                                             own.Add(settings.Hotkey);
                                         return own.ToArray();
@@ -301,38 +309,17 @@ public static class Program
                     () => UiRole.MinimizeToTray(),
                     () => UiRole.ShowFromTray(),
                     updateService,
-                    () => FileTransferService.Cancel(),
-                    paths =>
-                    {
-                        try
-                        {
-                            string sid = $"{Environment.MachineName}-{Environment.ProcessId}";
-                            FileTransferService.SendOfferAsync(settings.SenderTargetHost, settings.SenderPort,
-                                settings.SenderKey, paths, sid).GetAwaiter().GetResult();
-                            return new { ok = true, paths = paths.Length };
-                        }
-                        catch (Exception ex) { return new { ok = false, message = ex.Message }; }
-                    },
-                    target =>
-                    {
-                        FileTransferService.PullOutcome outcome =
-                            FileTransferService.PullAsync(target, () => settings.SenderKey).GetAwaiter().GetResult();
-                        return new
-                        {
-                            ok = outcome.Ok,
-                            cancelled = outcome.Cancelled,
-                            verifiedFiles = outcome.VerifiedFiles,
-                            targetDirectory = outcome.TargetDirectory,
-                            message = outcome.Message
-                        };
-                    });
+                    getAutoStart: () => AutoStartService.IsEnabled(),
+                    setAutoStart: SetAutoStartPersisted);
                 api.Start();
                 string url = options.GetValueOrDefault("url", $"http://127.0.0.1:{apiPort}/");
                 // 托盘菜单快捷开关直接复用 UI 内嵌的收发服务与截图服务，避免走 HTTP 绕行。
                 UiRole.ConfigureTrayActions(
                     () => receiver.IsRunning, () => StartReceiverPersisted(), StopReceiverPersisted,
                     () => sender.IsRunning, () => StartSenderPersisted(), StopSenderPersisted,
-                    () => screenshot.CaptureOnce());
+                    () => screenshot.CaptureOnce(),
+                    () => AutoStartService.IsEnabled(),
+                    SetAutoStartPersisted);
                 UiRole.Run(url, stateStore: uiState);
                 return 0;
             }

@@ -30,6 +30,17 @@ public sealed class StatusApi : IDisposable
     private readonly Func<bool>? _cancelFileTransfer;
     private readonly Func<string[], object>? _sendFileOffer;
     private readonly Func<string, object>? _pullFiles;
+
+    /// <summary>查询开机自启动是否指向当前 exe 的委托。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 12:43:34</since>
+    private readonly Func<bool>? _getAutoStart;
+
+    /// <summary>开启或关闭开机自启动的委托，返回操作结果与提示。</summary>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 12:43:35</since>
+    private readonly Func<bool, object?>? _setAutoStart;
+
     private readonly Func<string[]>? _getOwnHotkeys;
     private readonly Func<string>? _regenerateReceiverKey;
     private readonly Func<object?>? _getStorage;
@@ -100,8 +111,10 @@ public sealed class StatusApi : IDisposable
     /// <param name="minimizeToTray">把窗口收起到系统托盘的委托。</param>
     /// <param name="showApp">唤出已有窗口的委托，供单实例唤醒使用。</param>
     /// <param name="updateService">应用更新服务，提供检查与下载进度接口。</param>
+    /// <param name="getAutoStart">查询开机自启动状态的委托。</param>
+    /// <param name="setAutoStart">修改开机自启动状态的委托。</param>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 17:21:32</since>
+    /// <since>2026-12-01 12:43:38</since>
     public StatusApi(int port, string webRoot, Func<bool>? isReceiverRunning = null,
         Func<bool>? startReceiver = null, Action? stopReceiver = null,
         Func<bool>? isSenderRunning = null, Func<bool>? startSender = null,
@@ -114,7 +127,8 @@ public sealed class StatusApi : IDisposable
         Func<int, bool, int, object?>? saveUiState = null,
         Action? exitApp = null, Action? minimizeToTray = null, Action? showApp = null,
         UpdateService? updateService = null, Func<bool>? cancelFileTransfer = null,
-        Func<string[], object>? sendFileOffer = null, Func<string, object>? pullFiles = null)
+        Func<string[], object>? sendFileOffer = null, Func<string, object>? pullFiles = null,
+        Func<bool>? getAutoStart = null, Func<bool, object?>? setAutoStart = null)
     {
         _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         _webRoot = webRoot;
@@ -145,6 +159,8 @@ public sealed class StatusApi : IDisposable
         _cancelFileTransfer = cancelFileTransfer;
         _sendFileOffer = sendFileOffer;
         _pullFiles = pullFiles;
+        _getAutoStart = getAutoStart;
+        _setAutoStart = setAutoStart;
     }
 
     /// <summary>启动监听与请求处理循环。</summary>
@@ -176,9 +192,9 @@ public sealed class StatusApi : IDisposable
         }
     }
 
-    /// <summary>处理单个请求：API 返回 JSON，其余返回静态文件；状态接口用单次快照保证计数与列表一致，同时输出接入的发送端列表与发送端视角下的接收端列表，并附带配置、传输统计与存储目录状态；另提供日志预览、打开日志目录、界面状态读写、热键校验/保存与应用退出/收起托盘接口。</summary>
+    /// <summary>处理单个请求：API 返回 JSON，其余返回静态文件；状态接口用单次快照保证计数与列表一致，同时输出接入的发送端列表与发送端视角下的接收端列表，并附带配置、传输统计、存储目录状态与开机自启动状态；另提供日志预览、打开日志目录、界面状态读写、热键校验/保存、开机自启动读写与应用退出/收起托盘接口。</summary>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 17:21:34</since>
+    /// <since>2026-12-01 12:43:41</since>
     private async Task HandleAsync(HttpListenerContext ctx)
     {
         try
@@ -204,7 +220,8 @@ public sealed class StatusApi : IDisposable
                     trend = TransferStats.SnapshotTrend(),
                     storage = _getStorage?.Invoke(),
                     fileTransfer = FileTransferService.Progress(),
-                    fileOffer = FileTransferService.CurrentOffer()
+                    fileOffer = FileTransferService.CurrentOffer(),
+                    autoStart = _getAutoStart?.Invoke() ?? false
                 };
                 await WriteJsonAsync(ctx, payload).ConfigureAwait(false);
             }
@@ -357,6 +374,17 @@ public sealed class StatusApi : IDisposable
                 (int width, bool collapsed, int closeBehavior) = await ReadUiStateAsync(ctx).ConfigureAwait(false);
                 object result = _saveUiState?.Invoke(width, collapsed, closeBehavior)
                     ?? new { ok = false, message = "后端未配置界面状态存储" };
+                await WriteJsonAsync(ctx, result).ConfigureAwait(false);
+            }
+            else if (path == "/api/autostart" && ctx.Request.HttpMethod == "GET")
+            {
+                await WriteJsonAsync(ctx, new { enabled = _getAutoStart?.Invoke() ?? false }).ConfigureAwait(false);
+            }
+            else if (path == "/api/autostart" && ctx.Request.HttpMethod == "POST")
+            {
+                bool enabled = await ReadAutoStartAsync(ctx).ConfigureAwait(false);
+                object result = _setAutoStart?.Invoke(enabled)
+                    ?? new { ok = false, message = "后端未配置开机自启动管理" };
                 await WriteJsonAsync(ctx, result).ConfigureAwait(false);
             }
             else if (path == "/api/update/status" && ctx.Request.HttpMethod == "GET")
@@ -562,6 +590,20 @@ public sealed class StatusApi : IDisposable
             ? parsedBehavior
             : int.MinValue;
         return (width, collapsed, closeBehavior);
+    }
+
+    /// <summary>从请求体读取开机自启动开关字段（enabled）。</summary>
+    /// <param name="ctx">HTTP 上下文。</param>
+    /// <returns>请求开启时返回 true；字段缺失、非布尔真或请求体为空时返回 false。</returns>
+    /// <author>xiaogui</author>
+    /// <since>2026-12-01 12:43:44</since>
+    private static async Task<bool> ReadAutoStartAsync(HttpListenerContext ctx)
+    {
+        using StreamReader reader = new(ctx.Request.InputStream, ctx.Request.ContentEncoding);
+        string body = await reader.ReadToEndAsync().ConfigureAwait(false);
+        using JsonDocument doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+        return doc.RootElement.TryGetProperty("enabled", out JsonElement value)
+            && value.ValueKind == JsonValueKind.True;
     }
 
     /// <summary>输出 JSON 响应，属性名统一 camelCase 以匹配前端字段。</summary>
