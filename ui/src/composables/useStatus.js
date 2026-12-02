@@ -20,7 +20,7 @@ export function useStatus() {
   const installerFileName = ref('')
   const updateMessage = ref('')
   // 更新检查与下载状态：设置页、启动弹窗和全局后台进度共用同一份状态。
-  // origin: gitee=外网更新源，peer=互联设备升级；peerName/peerVersion 标识互联对端。
+  // origin: github=外网更新源，peer=互联设备升级；peerName/peerVersion 标识互联对端。
   const update = ref({
     checking: false, hasUpdate: false, latestVersion: '', releaseNotes: '',
     downloadUrl: '', assetName: '', origin: '', peerName: '', peerVersion: '', peerHost: '',

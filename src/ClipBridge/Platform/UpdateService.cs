@@ -6,17 +6,17 @@ namespace ClipBridge.Platform;
 
 /// <summary>
 /// 应用更新服务：读取最新版本、下载安装包并暴露进度，下载完成后静默安装并重启应用。
-/// 来源分两种：外网 Release（origin=gitee，默认 Gitee，可用 CLIPBRIDGE_UPDATE_URL 覆盖）与
+/// 来源分两种：外网 Release（origin=github，默认 GitHub，可用 CLIPBRIDGE_UPDATE_URL 覆盖）与
 /// 互联设备（origin=peer，由 SenderRegistry 心跳发现更高版本的对端，经 PeerUpdateService 传输安装包）。
 /// </summary>
 /// <author>xiaogui</author>
-/// <since>2026-11-30 23:42:00</since>
+/// <since>2026-12-02 12:07:37</since>
 public sealed class UpdateService
 {
-    /// <summary>默认更新源：仓库最新 Release。</summary>
+    /// <summary>默认更新源：GitHub 仓库最新 Release。</summary>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 23:42:02</since>
-    private const string DefaultUpdateUrl = "https://gitee.com/api/v5/repos/li-zeye/clip-bridge/releases/latest";
+    /// <since>2026-12-02 12:07:38</since>
+    private const string DefaultUpdateUrl = "https://api.github.com/repos/xiaogui-li/clip-bridge/releases/latest";
 
     /// <summary>覆盖更新源的环境变量名。</summary>
     /// <author>xiaogui</author>
@@ -692,12 +692,12 @@ public sealed class UpdateService
     }
 
     /// <summary>
-    /// 解析 Release JSON；兼容 Gitee 的 assets 字符串和通用 version/notes/url 结构。
+    /// 解析 Release JSON；兼容 GitHub 的 assets 数组、Gitee 的 assets 字符串和通用 version/notes/url 结构。
     /// </summary>
     /// <param name="json">更新源响应体。</param>
     /// <returns>解析后的更新信息。</returns>
     /// <author>xiaogui</author>
-    /// <since>2026-11-30 23:42:26</since>
+    /// <since>2026-12-02 12:07:40</since>
     private static UpdateInfo ParseRelease(string json)
     {
         using JsonDocument document = JsonDocument.Parse(json);
@@ -879,8 +879,10 @@ public sealed class UpdateService
         public string ReleaseNotes { get; set; } = string.Empty;
         public string DownloadUrl { get; set; } = string.Empty;
         public string AssetName { get; set; } = string.Empty;
-        /// <summary>更新来源：gitee=外网 Release，peer=互联设备。</summary>
-        public string Origin { get; set; } = "gitee";
+        /// <summary>更新来源：github=外网 Release，peer=互联设备。</summary>
+        /// <author>xiaogui</author>
+        /// <since>2026-12-02 12:07:41</since>
+        public string Origin { get; set; } = "github";
         public string PeerName { get; set; } = string.Empty;
         public string PeerVersion { get; set; } = string.Empty;
         public string PeerHost { get; set; } = string.Empty;
@@ -901,7 +903,9 @@ public sealed class UpdateService
         public string FileName { get; set; } = string.Empty;
         public string FilePath { get; set; } = string.Empty;
         public string Source { get; set; } = string.Empty;
-        /// <summary>更新来源：gitee 或 peer。</summary>
+        /// <summary>更新来源：github 或 peer。</summary>
+        /// <author>xiaogui</author>
+        /// <since>2026-12-02 12:07:42</since>
         public string Origin { get; set; } = string.Empty;
         public string PeerName { get; set; } = string.Empty;
         public string Error { get; set; } = string.Empty;
